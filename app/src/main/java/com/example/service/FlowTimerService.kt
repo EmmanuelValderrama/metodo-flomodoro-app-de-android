@@ -170,14 +170,11 @@ class FlowTimerService : Service() {
                 val current = stateStore.readState()
                 if (current.phase == TimerPhase.BREAK) {
                     val elapsedBreak = TimerCalculations.computeBreakElapsedSeconds(current, SystemTimeSource)
-                    val uid = com.google.firebase.Firebase.auth.currentUser?.uid
-                    if (uid != null && !current.savedRemoteSessionId.isNullOrBlank()) {
-                        com.example.data.remote.FirestoreFlowSessionRepository(applicationContext)
-                            .updateActualBreak(uid, current.savedRemoteSessionId, elapsedBreak)
-                    } else if (current.savedLocalSessionId != null) {
-                        com.example.data.local.FlowDatabase.getInstance(applicationContext)
-                            .flowSessionDao()
-                            .updateActualBreak(current.savedLocalSessionId, elapsedBreak)
+                    val dao = com.example.data.local.FlowDatabase.getInstance(applicationContext).flowSessionDao()
+                    if (current.savedLocalSessionId != null) {
+                        dao.updateActualBreakPendingSync(current.savedLocalSessionId, elapsedBreak)
+                    } else if (!current.savedRemoteSessionId.isNullOrBlank()) {
+                        dao.updateActualBreakPendingSyncByRemoteId(current.savedRemoteSessionId, elapsedBreak)
                     }
                     val resetStreak = elapsedBreak >= 900L
                     BreakAlarmScheduler.cancelBreakEndAlarm(applicationContext)
@@ -185,6 +182,14 @@ class FlowTimerService : Service() {
                     stateStore.clearActiveSession(
                         keepContinuousStreakSeconds = if (resetStreak) 0L else current.continuousFlowStreakSeconds,
                     )
+                    val uid = com.google.firebase.Firebase.auth.currentUser?.uid
+                    if (uid != null) {
+                        val appCtx = applicationContext
+                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                            com.example.data.remote.FirestoreFlowSessionRepository(appCtx)
+                                .migrateLocalRoomSessionsIfAny(uid, dao)
+                        }
+                    }
                 }
             }
 

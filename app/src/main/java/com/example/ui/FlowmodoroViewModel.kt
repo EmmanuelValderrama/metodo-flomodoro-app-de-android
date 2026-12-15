@@ -4,11 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.FlowSessionDao
+import com.example.data.local.SyncStatus
 import com.example.data.preferences.FlowPreferences
 import com.example.data.preferences.FlowPreferencesStorage
 import com.example.data.preferences.PersistedTimerState
 import com.example.data.preferences.TimerStateStorage
-import com.example.data.remote.FirestoreFlowSessionRepository
+import com.example.data.remote.RemoteFlowSessionSync
 import com.example.domain.FlowCalculator
 import com.example.domain.FlowCategory
 import com.example.domain.FlowSession
@@ -23,6 +24,7 @@ import com.example.util.BreakFeedbackNotifier
 import com.example.util.SystemTimeSource
 import com.example.util.TimeSource
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,12 +79,13 @@ data class TimerUiState(
     val savedLocalSessionId: Long? = null,
     val sessionStartedWallMillis: Long = 0L,
     val sessionEndedWallMillis: Long = 0L,
+    val isSavingSession: Boolean = false,
     val snackbarMessage: String? = null,
 )
 
 class FlowmodoroViewModel(
     private val currentUserId: String?,
-    private val firestoreRepository: FirestoreFlowSessionRepository?,
+    private val firestoreRepository: RemoteFlowSessionSync?,
     private val localDao: FlowSessionDao,
     private val preferencesRepository: FlowPreferencesStorage,
     private val timerStateStore: TimerStateStorage,
@@ -110,35 +113,21 @@ class FlowmodoroViewModel(
             initialValue = FlowPreferences(),
         )
 
-    // Observe Firestore only when signed in with Google; otherwise observe local Room DB
+    // Room is always the single local source of truth so UI and stats work instantly offline
     val sessionsUiState: StateFlow<UiState<List<FlowSession>>> =
-        if (currentUserId != null && firestoreRepository != null) {
-            firestoreRepository.observeSessions(currentUserId)
-                .map<List<FlowSession>, UiState<List<FlowSession>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing Firestore sessions", rootError)
-                    emit(UiState.Error(rootError.message ?: "Error al sincronizar sesiones"))
-                }
-        } else {
-            localDao.observeAllSessions()
-                .map<_, UiState<List<FlowSession>>> { entities ->
-                    UiState.Success(entities.map { it.toDomain() })
-                }
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    Log.w(TAG, "Error observing local sessions", error)
-                    emit(UiState.Error(error.message ?: "Error al leer sesiones locales"))
-                }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading,
-        )
+        localDao.observeActiveSessionsForUser(currentUserId ?: "")
+            .map<_, UiState<List<FlowSession>>> { entities ->
+                UiState.Success(entities.map { it.toDomain() })
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing local sessions", error)
+                emit(UiState.Error(error.message ?: "Error al leer sesiones locales"))
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading,
+            )
 
     private val sessionsListFlow = sessionsUiState.map { state ->
         (state as? UiState.Success)?.data ?: emptyList()
@@ -228,8 +217,19 @@ class FlowmodoroViewModel(
 
     init {
         if (currentUserId != null && firestoreRepository != null) {
+            triggerBackgroundSync()
             viewModelScope.launch {
-                firestoreRepository.migrateLocalRoomSessionsIfAny(currentUserId, localDao)
+                firestoreRepository.observeRemoteSnapshots(currentUserId)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        Log.w(TAG, "Error observing Firestore snapshots", firestoreError ?: error)
+                    }
+                    .collect { snapshot ->
+                        firestoreRepository.reconcileRemoteSnapshot(currentUserId, snapshot, localDao)
+                    }
             }
         }
 
@@ -660,17 +660,24 @@ class FlowmodoroViewModel(
     }
 
     fun discardCurrentSession() {
+        var allowed = false
+        _timerState.update { state ->
+            if (state.isSavingSession) {
+                state
+            } else {
+                allowed = true
+                TimerUiState(
+                    category = state.category,
+                    subTag = state.subTag,
+                    breakRatioDivisor = state.breakRatioDivisor,
+                    continuousFlowStreakSeconds = state.continuousFlowStreakSeconds,
+                    snackbarMessage = "Bloque descartado",
+                )
+            }
+        }
+        if (!allowed) return
         tickerJob?.cancel()
         val streak = _timerState.value.continuousFlowStreakSeconds
-        _timerState.update {
-            TimerUiState(
-                category = it.category,
-                subTag = it.subTag,
-                breakRatioDivisor = it.breakRatioDivisor,
-                continuousFlowStreakSeconds = streak,
-                snackbarMessage = "Bloque descartado",
-            )
-        }
         viewModelScope.launch {
             storeMutex.withLock {
                 timerStateStore.clearActiveSession(keepContinuousStreakSeconds = streak)
@@ -683,12 +690,30 @@ class FlowmodoroViewModel(
     }
 
     fun saveAndStartBreak(overrideBreakSeconds: Long? = null) {
-        val current = _timerState.value
-        if (current.phase != TimerPhase.REFLECTION) return
+        var capturedState: TimerUiState? = null
+        _timerState.update { state ->
+            if (state.phase != TimerPhase.REFLECTION || state.isSavingSession) {
+                state
+            } else {
+                capturedState = state
+                state.copy(isSavingSession = true)
+            }
+        }
+        val current = capturedState ?: return
         val targetBreak = (overrideBreakSeconds ?: current.earnedBreakSeconds).coerceAtLeast(30L)
         viewModelScope.launch {
             val saveResult = persistTimerSession(current, actualBreakSeconds = 0L)
             val savedIds = saveResult.getOrNull()
+            if (saveResult.isFailure) {
+                _timerState.update {
+                    it.copy(
+                        isSavingSession = false,
+                        snackbarMessage = "No se pudo guardar localmente: ${saveResult.exceptionOrNull()?.localizedMessage ?: "error"}",
+                    )
+                }
+                return@launch
+            }
+
             val breakStart = timeSource.elapsedRealtime()
             val nowWall = timeSource.currentTimeMillis()
             val breakEndWall = nowWall + targetBreak * 1000L
@@ -696,15 +721,13 @@ class FlowmodoroViewModel(
             _timerState.update {
                 it.copy(
                     phase = TimerPhase.BREAK,
+                    isSavingSession = false,
                     savedRemoteSessionId = savedIds?.first,
                     savedLocalSessionId = savedIds?.second,
                     breakTotalSeconds = targetBreak,
                     breakRemainingSeconds = targetBreak,
                     breakElapsedSeconds = 0L,
                     breakCompletedNotice = false,
-                    snackbarMessage = saveResult.exceptionOrNull()?.let { err ->
-                        "No se pudo guardar ahora: ${err.localizedMessage ?: "error"}"
-                    },
                 )
             }
             persistSnapshot { prev ->
@@ -722,16 +745,34 @@ class FlowmodoroViewModel(
             timerBridge.scheduleBreakAlarm(targetBreak)
             timerBridge.syncForegroundTimer()
             startBreakTicker()
+            triggerBackgroundSync()
         }
     }
 
     fun saveWithoutBreak() {
-        val current = _timerState.value
-        if (current.phase != TimerPhase.REFLECTION) return
+        var capturedState: TimerUiState? = null
+        _timerState.update { state ->
+            if (state.phase != TimerPhase.REFLECTION || state.isSavingSession) {
+                state
+            } else {
+                capturedState = state
+                state.copy(isSavingSession = true)
+            }
+        }
+        val current = capturedState ?: return
         viewModelScope.launch {
             val result = persistTimerSession(current, actualBreakSeconds = 0L)
+            if (result.isFailure) {
+                _timerState.update {
+                    it.copy(
+                        isSavingSession = false,
+                        snackbarMessage = "Error al guardar localmente: ${result.exceptionOrNull()?.localizedMessage ?: "intenta de nuevo"}",
+                    )
+                }
+                return@launch
+            }
             val savedMsg = if (currentUserId != null) {
-                "Sesión guardada en tu cuenta"
+                "Sesión guardada"
             } else {
                 "Sesión guardada en tu dispositivo"
             }
@@ -742,11 +783,8 @@ class FlowmodoroViewModel(
                     subTag = it.subTag,
                     breakRatioDivisor = it.breakRatioDivisor,
                     continuousFlowStreakSeconds = streak,
-                    snackbarMessage = if (result.isSuccess) {
-                        savedMsg
-                    } else {
-                        "Error al guardar: ${result.exceptionOrNull()?.localizedMessage ?: "intenta de nuevo"}"
-                    },
+                    isSavingSession = false,
+                    snackbarMessage = savedMsg,
                 )
             }
             storeMutex.withLock {
@@ -755,6 +793,7 @@ class FlowmodoroViewModel(
             }
             timerBridge.cancelBreakAlarm()
             timerBridge.stopForegroundTimer()
+            triggerBackgroundSync()
         }
     }
 
@@ -849,6 +888,7 @@ class FlowmodoroViewModel(
         val divisor = _timerState.value.breakRatioDivisor
         val now = timeSource.currentTimeMillis()
         val session = FlowSession(
+            remoteId = UUID.randomUUID().toString(),
             taskTitle = taskTitle.trim().ifEmpty { "${category.label} · $subTag" },
             category = category,
             subTag = subTag.ifBlank { "General" },
@@ -864,42 +904,42 @@ class FlowmodoroViewModel(
             isManualEntry = true,
         )
         viewModelScope.launch {
-            if (currentUserId != null && firestoreRepository != null) {
-                val res = firestoreRepository.saveSession(currentUserId, session)
-                _timerState.update {
-                    it.copy(
-                        snackbarMessage = if (res.isSuccess) {
-                            "Sesión manual guardada"
-                        } else {
-                            "No se pudo guardar: ${res.exceptionOrNull()?.localizedMessage ?: "error"}"
-                        },
-                    )
-                }
-            } else {
-                localDao.insertSession(session.toEntity())
-                _timerState.update { it.copy(snackbarMessage = "Sesión manual guardada en local") }
+            localDao.insertSession(
+                session.toEntity(
+                    ownerUserId = currentUserId ?: "",
+                    syncStatus = SyncStatus.PENDING_UPLOAD,
+                ),
+            )
+            _timerState.update {
+                it.copy(
+                    snackbarMessage = if (currentUserId != null) {
+                        "Sesión manual guardada"
+                    } else {
+                        "Sesión manual guardada en local"
+                    },
+                )
             }
+            triggerBackgroundSync()
         }
     }
 
     fun deleteSession(session: FlowSession) {
         viewModelScope.launch {
-            if (currentUserId != null && firestoreRepository != null) {
-                if (session.remoteId.isBlank()) return@launch
-                val res = firestoreRepository.deleteSession(currentUserId, session.remoteId)
-                _timerState.update {
-                    it.copy(
-                        snackbarMessage = if (res.isSuccess) {
-                            "Sesión eliminada"
-                        } else {
-                            "No se pudo eliminar: ${res.exceptionOrNull()?.localizedMessage ?: "error"}"
-                        },
-                    )
+            if (currentUserId != null && firestoreRepository != null && session.remoteId.isNotBlank()) {
+                val existing = localDao.getSessionById(session.id)
+                    ?: localDao.getSessionByRemoteId(session.remoteId)
+                if (existing != null) {
+                    if (existing.syncStatus == SyncStatus.PENDING_UPLOAD) {
+                        localDao.deleteSessionById(existing.id)
+                    } else {
+                        localDao.markSyncState(existing.id, currentUserId, SyncStatus.PENDING_DELETE)
+                        triggerBackgroundSync()
+                    }
                 }
             } else {
                 localDao.deleteSessionById(session.id)
-                _timerState.update { it.copy(snackbarMessage = "Sesión eliminada") }
             }
+            _timerState.update { it.copy(snackbarMessage = "Sesión eliminada") }
         }
     }
 
@@ -907,14 +947,23 @@ class FlowmodoroViewModel(
         _timerState.update { it.copy(snackbarMessage = null) }
     }
 
+    private fun triggerBackgroundSync() {
+        val uid = currentUserId ?: return
+        val repo = firestoreRepository ?: return
+        viewModelScope.launch {
+            repo.migrateLocalRoomSessionsIfAny(uid, localDao)
+        }
+    }
+
     private suspend fun updateSavedSessionBreak(snapshot: PersistedTimerState, elapsedBreak: Long) {
         val savedRemoteId = snapshot.savedRemoteSessionId
         val savedLocalId = snapshot.savedLocalSessionId
-        if (currentUserId != null && firestoreRepository != null && !savedRemoteId.isNullOrBlank()) {
-            firestoreRepository.updateActualBreak(currentUserId, savedRemoteId, elapsedBreak)
-        } else if (savedLocalId != null) {
-            localDao.updateActualBreak(savedLocalId, elapsedBreak)
+        if (savedLocalId != null) {
+            localDao.updateActualBreakPendingSync(savedLocalId, elapsedBreak)
+        } else if (!savedRemoteId.isNullOrBlank()) {
+            localDao.updateActualBreakPendingSyncByRemoteId(savedRemoteId, elapsedBreak)
         }
+        triggerBackgroundSync()
     }
 
     private suspend fun persistTimerSession(
@@ -922,7 +971,9 @@ class FlowmodoroViewModel(
         actualBreakSeconds: Long,
     ): Result<Pair<String?, Long?>> {
         val title = state.taskTitle.trim().ifEmpty { "${state.category.label} · ${state.subTag}" }
+        val deterministicRemoteId = UUID.randomUUID().toString()
         val session = FlowSession(
+            remoteId = deterministicRemoteId,
             taskTitle = title,
             category = state.category,
             subTag = state.subTag,
@@ -937,15 +988,14 @@ class FlowmodoroViewModel(
             notes = state.reflectionNotes.trim(),
             isManualEntry = false,
         )
-        return if (currentUserId != null && firestoreRepository != null) {
-            firestoreRepository.saveSession(currentUserId, session).map { remoteId ->
-                remoteId to null
-            }
-        } else {
-            runCatching {
-                val localId = localDao.insertSession(session.toEntity())
-                null to localId
-            }
+        return runCatching {
+            val localId = localDao.insertSession(
+                session.toEntity(
+                    ownerUserId = currentUserId ?: "",
+                    syncStatus = SyncStatus.PENDING_UPLOAD,
+                ),
+            )
+            deterministicRemoteId to localId
         }
     }
 

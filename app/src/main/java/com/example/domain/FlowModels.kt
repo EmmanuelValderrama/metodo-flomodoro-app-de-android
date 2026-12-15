@@ -1,7 +1,9 @@
 package com.example.domain
 
 import com.example.data.local.FlowSessionEntity
+import com.example.data.local.SyncStatus
 import java.util.Calendar
+import java.util.UUID
 import kotlin.math.roundToLong
 
 enum class FlowCategory(val raw: String, val label: String, val defaultTags: List<String>) {
@@ -595,6 +597,7 @@ object FlowCalculator {
 
 fun FlowSessionEntity.toDomain(): FlowSession = FlowSession(
     id = id,
+    remoteId = remoteId,
     taskTitle = taskTitle,
     category = FlowCategory.fromRaw(category),
     subTag = subTag,
@@ -610,8 +613,14 @@ fun FlowSessionEntity.toDomain(): FlowSession = FlowSession(
     isManualEntry = isManualEntry,
 )
 
-fun FlowSession.toEntity(): FlowSessionEntity = FlowSessionEntity(
+fun FlowSession.toEntity(
+    ownerUserId: String = "",
+    syncStatus: String = SyncStatus.PENDING_UPLOAD,
+): FlowSessionEntity = FlowSessionEntity(
     id = id,
+    remoteId = remoteId.ifBlank { UUID.randomUUID().toString() },
+    ownerUserId = ownerUserId,
+    syncStatus = syncStatus,
     taskTitle = taskTitle,
     category = category.raw,
     subTag = subTag,

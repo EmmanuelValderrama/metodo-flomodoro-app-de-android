@@ -1320,6 +1320,7 @@ private fun ReflectionPhaseCard(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { onStartBreak(1200L) },
+                        enabled = !timerState.isSavingSession,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().testTag("start_long_break_button"),
                     ) {
@@ -1373,6 +1374,7 @@ private fun ReflectionPhaseCard(
 
             Button(
                 onClick = { onStartBreak(null) },
+                enabled = !timerState.isSavingSession,
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BlueBell,
@@ -1386,7 +1388,11 @@ private fun ReflectionPhaseCard(
                 Icon(imageVector = Icons.Filled.Coffee, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Guardar e iniciar descanso (${FlowCalculator.formatTimer(timerState.earnedBreakSeconds)})",
+                    text = if (timerState.isSavingSession) {
+                        "Guardando…"
+                    } else {
+                        "Guardar e iniciar descanso (${FlowCalculator.formatTimer(timerState.earnedBreakSeconds)})"
+                    },
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1400,6 +1406,7 @@ private fun ReflectionPhaseCard(
             ) {
                 TextButton(
                     onClick = onDiscard,
+                    enabled = !timerState.isSavingSession,
                     modifier = Modifier.testTag("discard_session_button"),
                 ) {
                     Icon(
@@ -1414,6 +1421,7 @@ private fun ReflectionPhaseCard(
 
                 OutlinedButton(
                     onClick = onSaveWithoutBreak,
+                    enabled = !timerState.isSavingSession,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("save_without_break_button"),
                 ) {
