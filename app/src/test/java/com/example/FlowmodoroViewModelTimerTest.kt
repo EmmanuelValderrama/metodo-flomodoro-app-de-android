@@ -7,8 +7,12 @@ import com.example.data.preferences.FlowPreferences
 import com.example.data.preferences.FlowPreferencesStorage
 import com.example.data.preferences.PersistedTimerState
 import com.example.data.preferences.TimerStateStorage
+import com.example.data.remote.FirestoreFlowSession
 import com.example.data.remote.RemoteFlowSessionSync
 import com.example.data.remote.RemoteSessionsSnapshot
+import com.example.data.repository.LocalSessionRepository
+import com.example.data.repository.SyncedSessionRepository
+import com.example.domain.FlowCategory
 import com.example.service.TimerCalculations
 import com.example.service.TimerPlatformBridge
 import com.example.ui.FlowmodoroViewModel
@@ -21,9 +25,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -33,6 +37,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,14 +67,13 @@ class FlowmodoroViewModelTimerTest {
         val feedback = FakeBreakFeedbackNotifier()
 
         val vm = FlowmodoroViewModel(
-            currentUserId = null,
-            firestoreRepository = null,
-            localDao = dao,
+            sessionRepository = LocalSessionRepository(dao),
             preferencesRepository = prefs,
             timerStateStore = stateStore,
             timerBridge = bridge,
             feedbackPlayer = feedback,
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
@@ -112,8 +116,8 @@ class FlowmodoroViewModelTimerTest {
             categoryRaw = "STUDY",
             subTag = "Lectura",
             breakRatioDivisor = 5,
-            accumulatedFocusMillis = 600_000L, // 10m already banked before previous segment
-            activeSegmentStartElapsed = 10_000L, // +5m passed while app process was dead
+            accumulatedFocusMillis = 600_000L,
+            activeSegmentStartElapsed = 10_000L,
             sessionStartedWallMillis = 1_700_000_000_000L,
             distractionCount = 2,
             distractionNotes = listOf("Revisar mensaje"),
@@ -121,22 +125,21 @@ class FlowmodoroViewModelTimerTest {
         val stateStore = FakeTimerStateStorage(initialPersisted)
         val bridge = FakeTimerPlatformBridge()
         val vm = FlowmodoroViewModel(
-            currentUserId = null,
-            firestoreRepository = null,
-            localDao = FakeFlowSessionDao(),
+            sessionRepository = LocalSessionRepository(FakeFlowSessionDao()),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = stateStore,
             timerBridge = bridge,
             feedbackPlayer = FakeBreakFeedbackNotifier(),
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
         val recovered = vm.timerState.value
         assertEquals(TimerPhase.FLOWING, recovered.phase)
         assertEquals("Repaso de algoritmos", recovered.taskTitle)
-        assertEquals(900L, recovered.elapsedFocusSeconds) // 10m + 5m = 15m
-        assertEquals(180L, recovered.earnedBreakSeconds) // 900 / 5
+        assertEquals(900L, recovered.elapsedFocusSeconds)
+        assertEquals(180L, recovered.earnedBreakSeconds)
         assertEquals(2, recovered.distractionCount)
         assertEquals("Sesión en curso recuperada", recovered.snackbarMessage)
         assertTrue(bridge.syncCount >= 1)
@@ -152,7 +155,7 @@ class FlowmodoroViewModelTimerTest {
             PersistedTimerState(
                 phase = TimerPhase.BREAK,
                 breakTotalSeconds = 300L,
-                breakStartElapsed = 10_000L, // 120s elapsed -> 180s remaining
+                breakStartElapsed = 10_000L,
                 breakEndWallMillis = 1_700_000_310_000L,
                 breakCompletedNotified = false,
             ),
@@ -160,14 +163,13 @@ class FlowmodoroViewModelTimerTest {
         val bridge = FakeTimerPlatformBridge()
         val feedback = FakeBreakFeedbackNotifier()
         val vm = FlowmodoroViewModel(
-            currentUserId = null,
-            firestoreRepository = null,
-            localDao = FakeFlowSessionDao(),
+            sessionRepository = LocalSessionRepository(FakeFlowSessionDao()),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = stateStore,
             timerBridge = bridge,
             feedbackPlayer = feedback,
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
@@ -187,7 +189,7 @@ class FlowmodoroViewModelTimerTest {
             PersistedTimerState(
                 phase = TimerPhase.BREAK,
                 breakTotalSeconds = 300L,
-                breakStartElapsed = 10_000L, // 390s elapsed -> expired 90s ago
+                breakStartElapsed = 10_000L,
                 breakEndWallMillis = 1_700_000_310_000L,
                 breakCompletedNotified = false,
                 savedLocalSessionId = 7L,
@@ -198,14 +200,13 @@ class FlowmodoroViewModelTimerTest {
         val bridge = FakeTimerPlatformBridge()
 
         val vm = FlowmodoroViewModel(
-            currentUserId = null,
-            firestoreRepository = null,
-            localDao = dao,
+            sessionRepository = LocalSessionRepository(dao),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = stateStore,
             timerBridge = bridge,
             feedbackPlayer = feedback,
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
@@ -218,14 +219,13 @@ class FlowmodoroViewModelTimerTest {
 
         // Re-opening again must NOT double-trigger feedback
         val vm2 = FlowmodoroViewModel(
-            currentUserId = null,
-            firestoreRepository = null,
-            localDao = dao,
+            sessionRepository = LocalSessionRepository(dao),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = stateStore,
             timerBridge = bridge,
             feedbackPlayer = feedback,
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
         assertEquals(1, feedback.playCount)
@@ -238,7 +238,7 @@ class FlowmodoroViewModelTimerTest {
         val state = PersistedTimerState(
             phase = TimerPhase.FLOWING,
             accumulatedFocusMillis = 120_000L,
-            activeSegmentStartElapsed = 900_000L, // Higher than current elapsedMs (reboot happened)
+            activeSegmentStartElapsed = 900_000L,
             sessionStartedWallMillis = 1_700_000_000_000L,
         )
         assertEquals(600L, TimerCalculations.computeElapsedFocusSeconds(state, clock))
@@ -251,25 +251,23 @@ class FlowmodoroViewModelTimerTest {
         val hangingGate = CompletableDeferred<Unit>()
         val remote = FakeRemoteFlowSessionSync(syncGate = hangingGate)
         val vm = FlowmodoroViewModel(
-            currentUserId = "user_1",
-            firestoreRepository = remote,
-            localDao = dao,
+            sessionRepository = SyncedSessionRepository("user_1", dao, remote),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = FakeTimerStateStorage(),
             timerBridge = FakeTimerPlatformBridge(),
             feedbackPlayer = FakeBreakFeedbackNotifier(),
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
         vm.startFlow()
         runCurrent()
-        clock.advanceBy(300_000L) // 5 minutes
+        clock.advanceBy(300_000L)
         vm.finishFlowToReflection()
         runCurrent()
         assertEquals(TimerPhase.REFLECTION, vm.timerState.value.phase)
 
-        // Firestore sync is blocked/offline (hangingGate never completed), yet phase transitions immediately!
         vm.saveAndStartBreak()
         runCurrent()
 
@@ -279,7 +277,6 @@ class FlowmodoroViewModelTimerTest {
         assertEquals(SyncStatus.PENDING_UPLOAD, dao.snapshotList().first().syncStatus)
         assertEquals("user_1", dao.snapshotList().first().ownerUserId)
 
-        // Unblock remote sync -> sync completes in background and marks Room row SYNCED
         hangingGate.complete(Unit)
         runCurrent()
         assertEquals(SyncStatus.SYNCED, dao.snapshotList().first().syncStatus)
@@ -295,18 +292,16 @@ class FlowmodoroViewModelTimerTest {
         val dao = FakeFlowSessionDao()
         val remote = FakeRemoteFlowSessionSync()
         val vm = FlowmodoroViewModel(
-            currentUserId = "user_1",
-            firestoreRepository = remote,
-            localDao = dao,
+            sessionRepository = SyncedSessionRepository("user_1", dao, remote),
             preferencesRepository = FakeFlowPreferencesStorage(),
             timerStateStore = FakeTimerStateStorage(),
             timerBridge = FakeTimerPlatformBridge(),
             feedbackPlayer = FakeBreakFeedbackNotifier(),
             timeSource = clock,
+            computationDispatcher = testDispatcher,
         )
         runCurrent()
 
-        // Test 1: Double-tap on saveAndStartBreak
         vm.startFlow()
         runCurrent()
         clock.advanceBy(180_000L)
@@ -325,7 +320,6 @@ class FlowmodoroViewModelTimerTest {
         vm.finishBreakAndReturnIdle()
         runCurrent()
 
-        // Test 2: Double-tap on saveWithoutBreak
         vm.startFlow()
         runCurrent()
         clock.advanceBy(120_000L)
@@ -366,7 +360,6 @@ class FlowmodoroViewModelTimerTest {
         )
         val remote = FakeRemoteFlowSessionSync()
 
-        // Run migration multiple times
         remote.migrateLocalRoomSessionsIfAny("user_abc", dao)
         remote.migrateLocalRoomSessionsIfAny("user_abc", dao)
         remote.migrateLocalRoomSessionsIfAny("user_abc", dao)
@@ -376,6 +369,53 @@ class FlowmodoroViewModelTimerTest {
         val row = dao.snapshotList().single()
         assertEquals("user_abc", row.ownerUserId)
         assertEquals(SyncStatus.SYNCED, row.syncStatus)
+    }
+
+    @Test
+    fun `statsSummary computes off main thread and reflects saved sessions`() = runTest(testDispatcher) {
+        val clock = FakeTimeSource(elapsedMs = 10_000L, wallMs = 1_700_000_000_000L)
+        val dao = FakeFlowSessionDao()
+        val vm = FlowmodoroViewModel(
+            sessionRepository = LocalSessionRepository(dao),
+            preferencesRepository = FakeFlowPreferencesStorage(),
+            timerStateStore = FakeTimerStateStorage(),
+            timerBridge = FakeTimerPlatformBridge(),
+            feedbackPlayer = FakeBreakFeedbackNotifier(),
+            timeSource = clock,
+            computationDispatcher = testDispatcher,
+        )
+
+        val collectJob = backgroundScope.launch {
+            vm.statsSummary.collect { }
+        }
+        runCurrent()
+
+        vm.addManualSession(
+            taskTitle = "Repaso arquitectura",
+            category = FlowCategory.WORK,
+            subTag = "Código",
+            focusMinutes = 25,
+            breakMinutes = 5,
+            focusQuality = 5,
+            notes = "",
+        )
+        runCurrent()
+
+        assertEquals(1, vm.statsSummary.value.sessionCount)
+        assertEquals(1500L, vm.statsSummary.value.totalFocusSeconds)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `FirestoreFlowSession toDomain produces collision-free stableKey even when IDs share hashCode`() {
+        // "Aa" and "BB" have the exact same String.hashCode() (2112)
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        val first = FirestoreFlowSession(id = "Aa", taskTitle = "Primera").toDomain()
+        val second = FirestoreFlowSession(id = "BB", taskTitle = "Segunda").toDomain()
+
+        assertEquals(0L, first.id)
+        assertEquals(0L, second.id)
+        assertNotEquals(first.stableKey, second.stableKey)
     }
 
     private class FakeTimeSource(

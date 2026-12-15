@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.FlowCategory
+import com.example.domain.FlowConstants
 import com.example.ui.TimerPhase
 import com.example.util.SystemTimeSource
 import com.example.util.TimeSource
@@ -25,7 +26,7 @@ data class PersistedTimerState(
     val taskTitle: String = "",
     val categoryRaw: String = FlowCategory.STUDY.raw,
     val subTag: String = "General",
-    val breakRatioDivisor: Int = 5,
+    val breakRatioDivisor: Int = FlowConstants.DEFAULT_BREAK_RATIO_DIVISOR,
     val accumulatedFocusMillis: Long = 0L,
     val activeSegmentStartElapsed: Long = 0L,
     val sessionStartedWallMillis: Long = 0L,
@@ -134,7 +135,8 @@ class TimerStateStore(
             taskTitle = prefs[Keys.TASK_TITLE] ?: "",
             categoryRaw = prefs[Keys.CATEGORY_RAW] ?: FlowCategory.STUDY.raw,
             subTag = prefs[Keys.SUB_TAG] ?: "General",
-            breakRatioDivisor = (prefs[Keys.BREAK_RATIO_DIVISOR] ?: 5).coerceIn(3, 8),
+            breakRatioDivisor = (prefs[Keys.BREAK_RATIO_DIVISOR] ?: FlowConstants.DEFAULT_BREAK_RATIO_DIVISOR)
+                .coerceIn(FlowConstants.MIN_BREAK_RATIO_DIVISOR, FlowConstants.MAX_BREAK_RATIO_DIVISOR),
             accumulatedFocusMillis = (prefs[Keys.ACCUMULATED_FOCUS_MILLIS] ?: 0L).coerceAtLeast(0L),
             activeSegmentStartElapsed = (prefs[Keys.ACTIVE_SEGMENT_START_ELAPSED] ?: 0L).coerceAtLeast(0L),
             sessionStartedWallMillis = (prefs[Keys.SESSION_STARTED_WALL] ?: 0L).coerceAtLeast(0L),
@@ -160,7 +162,10 @@ class TimerStateStore(
         prefs[Keys.TASK_TITLE] = state.taskTitle
         prefs[Keys.CATEGORY_RAW] = state.categoryRaw
         prefs[Keys.SUB_TAG] = state.subTag
-        prefs[Keys.BREAK_RATIO_DIVISOR] = state.breakRatioDivisor.coerceIn(3, 8)
+        prefs[Keys.BREAK_RATIO_DIVISOR] = state.breakRatioDivisor.coerceIn(
+            FlowConstants.MIN_BREAK_RATIO_DIVISOR,
+            FlowConstants.MAX_BREAK_RATIO_DIVISOR,
+        )
         prefs[Keys.ACCUMULATED_FOCUS_MILLIS] = state.accumulatedFocusMillis.coerceAtLeast(0L)
         prefs[Keys.ACTIVE_SEGMENT_START_ELAPSED] = state.activeSegmentStartElapsed.coerceAtLeast(0L)
         prefs[Keys.SESSION_STARTED_WALL] = state.sessionStartedWallMillis.coerceAtLeast(0L)

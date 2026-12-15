@@ -9,13 +9,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.FlowConstants
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.flowDataStore: DataStore<Preferences> by preferencesDataStore(name = "flowmodoro_prefs")
 
 data class FlowPreferences(
-    val breakRatioDivisor: Int = 5,
+    val breakRatioDivisor: Int = FlowConstants.DEFAULT_BREAK_RATIO_DIVISOR,
     val dailyGoalMinutes: Int = 120,
     val hapticOnBreakEnd: Boolean = true,
     val soundOnBreakEnd: Boolean = true,
@@ -55,7 +56,8 @@ class FlowPreferencesRepository(private val context: Context) : FlowPreferencesS
 
     override val preferences: Flow<FlowPreferences> = context.flowDataStore.data.map { prefs ->
         FlowPreferences(
-            breakRatioDivisor = (prefs[Keys.BREAK_RATIO_DIVISOR] ?: 5).coerceIn(3, 8),
+            breakRatioDivisor = (prefs[Keys.BREAK_RATIO_DIVISOR] ?: FlowConstants.DEFAULT_BREAK_RATIO_DIVISOR)
+                .coerceIn(FlowConstants.MIN_BREAK_RATIO_DIVISOR, FlowConstants.MAX_BREAK_RATIO_DIVISOR),
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 120).coerceIn(30, 600),
             hapticOnBreakEnd = prefs[Keys.HAPTIC_ON_BREAK_END] ?: true,
             soundOnBreakEnd = prefs[Keys.SOUND_ON_BREAK_END] ?: true,
@@ -68,7 +70,12 @@ class FlowPreferencesRepository(private val context: Context) : FlowPreferencesS
     }
 
     override suspend fun setBreakRatioDivisor(divisor: Int) {
-        context.flowDataStore.edit { it[Keys.BREAK_RATIO_DIVISOR] = divisor.coerceIn(3, 8) }
+        context.flowDataStore.edit {
+            it[Keys.BREAK_RATIO_DIVISOR] = divisor.coerceIn(
+                FlowConstants.MIN_BREAK_RATIO_DIVISOR,
+                FlowConstants.MAX_BREAK_RATIO_DIVISOR,
+            )
+        }
     }
 
     override suspend fun setDailyGoalMinutes(minutes: Int) {

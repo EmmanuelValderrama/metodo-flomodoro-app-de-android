@@ -192,7 +192,7 @@ fun HistoryScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(sessions, key = { it.remoteId.ifEmpty { "${it.id}_${it.endedAtMillis}" } }) { session ->
+                        items(sessions, key = { it.stableKey }) { session ->
                             SessionHistoryCard(
                                 session = session,
                                 onRequestDelete = { pendingDeleteSession = session },
@@ -277,7 +277,7 @@ private fun SessionHistoryCard(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().testTag("session_card_${session.id}"),
+        modifier = Modifier.fillMaxWidth().testTag("session_card_${session.stableKey}"),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -323,7 +323,7 @@ private fun SessionHistoryCard(
                     onClick = onRequestDelete,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("delete_session_${session.id}"),
+                        .testTag("delete_session_${session.stableKey}"),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,

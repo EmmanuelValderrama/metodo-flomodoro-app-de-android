@@ -7,6 +7,7 @@ import com.example.data.local.FlowSessionDao
 import com.example.data.local.FlowSessionEntity
 import com.example.data.local.SyncStatus
 import com.example.domain.FlowCategory
+import com.example.domain.FlowConstants
 import com.example.domain.FlowSession
 import com.example.domain.toDomain
 import com.example.domain.toEntity
@@ -72,7 +73,7 @@ data class FirestoreFlowSession(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toDomain(): FlowSession = FlowSession(
-        id = id.hashCode().toLong(),
+        id = 0L,
         remoteId = id,
         taskTitle = taskTitle.ifBlank { "${FlowCategory.fromRaw(category).label} · $subTag" },
         category = FlowCategory.fromRaw(category),
@@ -82,7 +83,10 @@ data class FirestoreFlowSession(
         focusSeconds = focusSeconds.coerceAtLeast(1L),
         earnedBreakSeconds = earnedBreakSeconds.coerceAtLeast(0L),
         actualBreakSeconds = actualBreakSeconds.coerceAtLeast(0L),
-        breakRatioDivisor = breakRatioDivisor.coerceIn(3, 8),
+        breakRatioDivisor = breakRatioDivisor.coerceIn(
+            FlowConstants.MIN_BREAK_RATIO_DIVISOR,
+            FlowConstants.MAX_BREAK_RATIO_DIVISOR,
+        ),
         focusQuality = focusQuality.coerceIn(1, 5),
         distractionCount = distractionCount.coerceAtLeast(0),
         notes = notes,
@@ -383,7 +387,10 @@ class FirestoreFlowSessionRepository(
         val safeFocus = session.focusSeconds.coerceIn(1L, 86400L)
         val safeEarned = session.earnedBreakSeconds.coerceIn(0L, 28800L)
         val safeActual = session.actualBreakSeconds.coerceIn(0L, 28800L)
-        val safeDivisor = session.breakRatioDivisor.coerceIn(3, 8)
+        val safeDivisor = session.breakRatioDivisor.coerceIn(
+            FlowConstants.MIN_BREAK_RATIO_DIVISOR,
+            FlowConstants.MAX_BREAK_RATIO_DIVISOR,
+        )
         val safeQuality = session.focusQuality.coerceIn(1, 5)
         val safeDistractions = session.distractionCount.coerceIn(0, 500)
         val safeNotes = session.notes.trim().take(500)

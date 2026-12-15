@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.preferences.FlowPreferencesRepository
 import com.example.data.preferences.TimerStateStore
 import com.example.domain.FlowCalculator
+import com.example.domain.FlowConstants
 import com.example.ui.TimerPhase
 import com.example.util.BreakFeedbackPlayer
 import com.example.util.SystemTimeSource
@@ -131,7 +132,7 @@ class FlowTimerService : Service() {
                             accumulatedFocusMillis = focusMs,
                             reflectionNotes = if (current.reflectionNotes.isBlank()) combinedNotes else current.reflectionNotes,
                             continuousFlowStreakSeconds = newContinuous,
-                            suggestLongBreak = newContinuous >= 5400L,
+                            suggestLongBreak = newContinuous >= FlowConstants.LONG_BREAK_SUGGESTION_STREAK_SECONDS,
                             sessionEndedWallMillis = nowWall,
                             lastUpdatedEpoch = nowWall,
                         )
@@ -176,7 +177,7 @@ class FlowTimerService : Service() {
                     } else if (!current.savedRemoteSessionId.isNullOrBlank()) {
                         dao.updateActualBreakPendingSyncByRemoteId(current.savedRemoteSessionId, elapsedBreak)
                     }
-                    val resetStreak = elapsedBreak >= 900L
+                    val resetStreak = elapsedBreak >= FlowConstants.STREAK_RESET_BREAK_SECONDS
                     BreakAlarmScheduler.cancelBreakEndAlarm(applicationContext)
                     TimerNotificationHelper.cancelBreakCompletedNotification(applicationContext)
                     stateStore.clearActiveSession(

@@ -61,6 +61,9 @@ import com.example.data.local.FlowDatabase
 import com.example.data.preferences.FlowPreferencesRepository
 import com.example.data.preferences.TimerStateStore
 import com.example.data.remote.FirestoreFlowSessionRepository
+import com.example.data.repository.LocalSessionRepository
+import com.example.data.repository.SessionRepository
+import com.example.data.repository.SyncedSessionRepository
 import com.example.service.AndroidTimerPlatformBridge
 import com.example.service.TimerNotificationHelper
 import com.example.ui.FlowmodoroViewModel
@@ -187,20 +190,22 @@ fun FlowmodoroApp(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val firestoreRepo = if (currentUserId != null) {
-                    val databaseId = app.getString(R.string.firestore_database_id)
-                    FirestoreFlowSessionRepository(FirebaseFirestore.getInstance(databaseId))
-                } else {
-                    null
-                }
                 val localDao = FlowDatabase.getInstance(app).flowSessionDao()
+                val sessionRepository: SessionRepository = if (currentUserId != null) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    SyncedSessionRepository(
+                        userId = currentUserId,
+                        localDao = localDao,
+                        remoteSync = FirestoreFlowSessionRepository(FirebaseFirestore.getInstance(databaseId)),
+                    )
+                } else {
+                    LocalSessionRepository(localDao)
+                }
                 val timerStateStore = TimerStateStore(app, SystemTimeSource)
                 val timerBridge = AndroidTimerPlatformBridge(app, SystemTimeSource)
                 val feedbackPlayer = BreakFeedbackPlayer(app)
                 FlowmodoroViewModel(
-                    currentUserId = currentUserId,
-                    firestoreRepository = firestoreRepo,
-                    localDao = localDao,
+                    sessionRepository = sessionRepository,
                     preferencesRepository = prefsRepo,
                     timerStateStore = timerStateStore,
                     timerBridge = timerBridge,
