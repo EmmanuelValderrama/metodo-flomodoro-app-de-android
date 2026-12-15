@@ -1,0 +1,6 @@
+{
+  "name": "Flowmodoro",
+  "description": "App de productividad basada en el método Flowmodoro para cronometrar sesiones de estudio y trabajo, calcular descansos proporcionales y analizar estadísticas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

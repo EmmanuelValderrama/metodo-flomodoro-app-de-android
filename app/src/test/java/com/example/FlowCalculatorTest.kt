@@ -1,0 +1,88 @@
+package com.example
+
+import com.example.domain.FlowCalculator
+import com.example.domain.FlowCategory
+import com.example.domain.FlowSession
+import com.example.domain.StatsPeriod
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class FlowCalculatorTest {
+
+    @Test
+    fun `earned break follows 1 to 5 ratio`() {
+        assertEquals(300L, FlowCalculator.calculateEarnedBreakSeconds(1500L, 5)) // 25m -> 5m
+        assertEquals(540L, FlowCalculator.calculateEarnedBreakSeconds(2700L, 5)) // 45m -> 9m
+        assertEquals(720L, FlowCalculator.calculateEarnedBreakSeconds(3600L, 5)) // 60m -> 12m
+        assertEquals(1080L, FlowCalculator.calculateEarnedBreakSeconds(5400L, 5)) // 90m -> 18m
+    }
+
+    @Test
+    fun `earned break supports 1 to 4 intense ratio`() {
+        assertEquals(600L, FlowCalculator.calculateEarnedBreakSeconds(2400L, 4)) // 40m -> 10m
+    }
+
+    @Test
+    fun `computeFlowStage maps elapsed seconds to 4 flow stages`() {
+        val s1 = FlowCalculator.computeFlowStage(300L) // 5m
+        assertEquals(1, s1.currentStage.stepNumber)
+        assertEquals(50, s1.stagePercent)
+
+        val s2 = FlowCalculator.computeFlowStage(900L) // 15m
+        assertEquals(2, s2.currentStage.stepNumber)
+
+        val s3 = FlowCalculator.computeFlowStage(1800L) // 30m
+        assertEquals(3, s3.currentStage.stepNumber)
+
+        val s4 = FlowCalculator.computeFlowStage(2700L) // 45m
+        assertEquals(4, s4.currentStage.stepNumber)
+        assertEquals(null, s4.nextStage)
+    }
+
+    @Test
+    fun `computeStats aggregates study and work sessions accurately`() {
+        val now = 1_700_000_000_000L
+        val sessions = listOf(
+            FlowSession(
+                id = 1L,
+                taskTitle = "Cálculo diferencial",
+                category = FlowCategory.STUDY,
+                subTag = "Práctica",
+                startedAtMillis = now - 3_600_000L,
+                endedAtMillis = now - 900_000L,
+                focusSeconds = 2700L,
+                earnedBreakSeconds = 540L,
+                actualBreakSeconds = 540L,
+                breakRatioDivisor = 5,
+                focusQuality = 5,
+                distractionCount = 1,
+                notes = "",
+            ),
+            FlowSession(
+                id = 2L,
+                taskTitle = "API endpoints",
+                category = FlowCategory.WORK,
+                subTag = "Código",
+                startedAtMillis = now - 7_200_000L,
+                endedAtMillis = now - 3_600_000L,
+                focusSeconds = 3600L,
+                earnedBreakSeconds = 720L,
+                actualBreakSeconds = 600L,
+                breakRatioDivisor = 5,
+                focusQuality = 4,
+                distractionCount = 0,
+                notes = "",
+            ),
+        )
+
+        val summary = FlowCalculator.computeStats(sessions, StatsPeriod.TODAY, nowMillis = now)
+        assertEquals(6300L, summary.totalFocusSeconds)
+        assertEquals(2700L, summary.studyFocusSeconds)
+        assertEquals(3600L, summary.workFocusSeconds)
+        assertEquals(1140L, summary.totalBreakSeconds)
+        assertEquals(3150L, summary.avgSessionFocusSeconds)
+        assertEquals(3600L, summary.longestSessionSeconds)
+        assertEquals(2, summary.sessionCount)
+        assertEquals(1, summary.currentStreakDays)
+    }
+}

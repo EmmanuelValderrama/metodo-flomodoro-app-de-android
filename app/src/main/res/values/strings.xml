@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">Flowmodoro</string>
+
+    <!-- Navegación -->
+    <string name="nav_timer">Enfoque</string>
+    <string name="nav_stats">Estadísticas</string>
+    <string name="nav_history">Historial</string>
+    <string name="nav_method">Método</string>
+
+    <!-- Modos y categorías -->
+    <string name="category_study">Estudio</string>
+    <string name="category_work">Trabajo</string>
+
+    <!-- Temporizador -->
+    <string name="timer_state_idle">Listo para fluir</string>
+    <string name="timer_state_flowing">En estado de flujo</string>
+    <string name="timer_state_paused">Pausado</string>
+    <string name="timer_state_break">Descanso proporcional</string>
+    <string name="timer_task_placeholder">¿En qué vas a concentrarte?</string>
+    <string name="timer_start_flow">Iniciar flujo</string>
+    <string name="timer_pause">Pausar</string>
+    <string name="timer_resume">Reanudar</string>
+    <string name="timer_finish_flow">Terminar bloque</string>
+    <string name="timer_start_break">Iniciar descanso</string>
+    <string name="timer_skip_break">Saltar descanso</string>
+    <string name="timer_finish_break">Volver a fluir</string>
+    <string name="timer_earned_break_label">Descanso ganado</string>
+    <string name="timer_add_distraction">Anotar distracción</string>
+
+    <!-- Estadísticas -->
+    <string name="stats_title">Estadísticas</string>
+    <string name="stats_subtitle">Tu rendimiento real guardado en este dispositivo</string>
+    <string name="stats_empty_title">Aún no hay sesiones registradas</string>
+    <string name="stats_empty_desc">Inicia tu primer bloque Flowmodoro o registra una sesión manual para descubrir tu span real de concentración.</string>
+
+    <!-- Historial -->
+    <string name="history_title">Historial</string>
+    <string name="history_add_manual">Registrar sesión manual</string>
+    <string name="history_search_placeholder">Buscar tarea o etiqueta…</string>
+    <string name="history_empty">No hay sesiones que coincidan con el filtro.</string>
+
+    <!-- Guía -->
+    <string name="guide_title">Método Flowmodoro</string>
+    <string name="guide_subtitle">Concentración continua sin cortes rígidos</string>
+</resources>
