@@ -1,12 +1,13 @@
 package com.example.ui
 
-import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.FlowSessionDao
 import com.example.data.preferences.FlowPreferences
-import com.example.data.preferences.FlowPreferencesRepository
+import com.example.data.preferences.FlowPreferencesStorage
+import com.example.data.preferences.PersistedTimerState
+import com.example.data.preferences.TimerStateStorage
 import com.example.data.remote.FirestoreFlowSessionRepository
 import com.example.domain.FlowCalculator
 import com.example.domain.FlowCategory
@@ -16,7 +17,11 @@ import com.example.domain.HistoryFilter
 import com.example.domain.StatsPeriod
 import com.example.domain.toDomain
 import com.example.domain.toEntity
-import com.example.util.BreakFeedbackPlayer
+import com.example.service.TimerCalculations
+import com.example.service.TimerPlatformBridge
+import com.example.util.BreakFeedbackNotifier
+import com.example.util.SystemTimeSource
+import com.example.util.TimeSource
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -27,11 +32,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -76,8 +84,11 @@ class FlowmodoroViewModel(
     private val currentUserId: String?,
     private val firestoreRepository: FirestoreFlowSessionRepository?,
     private val localDao: FlowSessionDao,
-    private val preferencesRepository: FlowPreferencesRepository,
-    private val feedbackPlayer: BreakFeedbackPlayer,
+    private val preferencesRepository: FlowPreferencesStorage,
+    private val timerStateStore: TimerStateStorage,
+    private val timerBridge: TimerPlatformBridge,
+    private val feedbackPlayer: BreakFeedbackNotifier,
+    private val timeSource: TimeSource = SystemTimeSource,
 ) : ViewModel() {
 
     private val _timerState = MutableStateFlow(TimerUiState())
@@ -174,6 +185,7 @@ class FlowmodoroViewModel(
             period = period,
             dailyGoalMinutes = prefs.dailyGoalMinutes,
             breakRatioDivisor = prefs.breakRatioDivisor,
+            nowMillis = timeSource.currentTimeMillis(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -208,9 +220,11 @@ class FlowmodoroViewModel(
     )
 
     private var tickerJob: Job? = null
-    private var accumulatedFocusMillis: Long = 0L
-    private var activeSegmentStartElapsed: Long = 0L
-    private var breakStartElapsed: Long = 0L
+    private val storeMutex = Mutex()
+    @Volatile
+    private var currentPersisted: PersistedTimerState = PersistedTimerState()
+    @Volatile
+    private var restoredInitialState = false
 
     init {
         if (currentUserId != null && firestoreRepository != null) {
@@ -218,10 +232,32 @@ class FlowmodoroViewModel(
                 firestoreRepository.migrateLocalRoomSessionsIfAny(currentUserId, localDao)
             }
         }
+
+        // 1. Recover persisted timer state across process death
+        viewModelScope.launch {
+            val persisted = timerStateStore.readState()
+            applyPersistedSnapshot(persisted, isInitialRecovery = true)
+            restoredInitialState = true
+
+            // 2. Listen for external state updates (e.g. notification actions or alarm receiver)
+            timerStateStore.stateFlow.drop(1).collect { incoming ->
+                if (incoming != currentPersisted) {
+                    applyPersistedSnapshot(incoming, isInitialRecovery = false)
+                }
+            }
+        }
+
+        // 3. Sync user preferences
         viewModelScope.launch {
             combine(preferencesRepository.preferences, rememberedCustomTags) { prefs, custom ->
                 prefs to custom
             }.collect { (prefs, custom) ->
+                if (!restoredInitialState) {
+                    val persisted = timerStateStore.readState()
+                    if (persisted.phase != TimerPhase.IDLE) {
+                        return@collect
+                    }
+                }
                 _timerState.update { state ->
                     if (state.phase == TimerPhase.IDLE) {
                         val cat = FlowCategory.fromRaw(prefs.selectedCategory)
@@ -241,8 +277,110 @@ class FlowmodoroViewModel(
         }
     }
 
+    private suspend fun applyPersistedSnapshot(
+        persisted: PersistedTimerState,
+        isInitialRecovery: Boolean,
+    ) {
+        currentPersisted = persisted
+        val focusSecs = TimerCalculations.computeElapsedFocusSeconds(persisted, timeSource)
+        val earnedBreak = FlowCalculator.calculateEarnedBreakSeconds(focusSecs, persisted.breakRatioDivisor)
+        val breakElapsed = TimerCalculations.computeBreakElapsedSeconds(persisted, timeSource)
+        val breakRemaining = TimerCalculations.computeBreakRemainingSeconds(persisted, timeSource)
+
+        _timerState.update { prev ->
+            TimerUiState(
+                phase = persisted.phase,
+                taskTitle = persisted.taskTitle,
+                category = FlowCategory.fromRaw(persisted.categoryRaw),
+                subTag = persisted.subTag.ifBlank { "General" },
+                breakRatioDivisor = persisted.breakRatioDivisor,
+                elapsedFocusSeconds = focusSecs,
+                earnedBreakSeconds = earnedBreak,
+                breakRemainingSeconds = breakRemaining,
+                breakTotalSeconds = persisted.breakTotalSeconds,
+                breakElapsedSeconds = breakElapsed,
+                breakCompletedNotice = persisted.phase == TimerPhase.BREAK && breakRemaining == 0L,
+                distractionNotes = persisted.distractionNotes,
+                distractionCount = persisted.distractionCount,
+                reflectionQuality = persisted.reflectionQuality,
+                reflectionNotes = persisted.reflectionNotes,
+                continuousFlowStreakSeconds = persisted.continuousFlowStreakSeconds,
+                suggestLongBreak = persisted.suggestLongBreak,
+                savedRemoteSessionId = persisted.savedRemoteSessionId,
+                savedLocalSessionId = persisted.savedLocalSessionId,
+                sessionStartedWallMillis = persisted.sessionStartedWallMillis,
+                sessionEndedWallMillis = persisted.sessionEndedWallMillis,
+                snackbarMessage = if (isInitialRecovery && persisted.phase != TimerPhase.IDLE) {
+                    "Sesión en curso recuperada"
+                } else {
+                    prev.snackbarMessage
+                },
+            )
+        }
+
+        when (persisted.phase) {
+            TimerPhase.FLOWING -> {
+                startFocusTicker()
+                timerBridge.syncForegroundTimer()
+            }
+            TimerPhase.PAUSED -> {
+                tickerJob?.cancel()
+                timerBridge.syncForegroundTimer()
+            }
+            TimerPhase.BREAK -> {
+                if (breakRemaining > 0L) {
+                    startBreakTicker()
+                    timerBridge.scheduleBreakAlarm(breakRemaining)
+                    timerBridge.syncForegroundTimer()
+                } else {
+                    tickerJob?.cancel()
+                    if (!persisted.breakCompletedNotified) {
+                        val updated = persistSnapshot {
+                            it.copy(
+                                breakCompletedNotified = true,
+                                lastUpdatedEpoch = timeSource.currentTimeMillis(),
+                            )
+                        }
+                        currentPersisted = updated
+                        val prefs = preferences.value
+                        feedbackPlayer.playBreakFinishedFeedback(
+                            enableHaptic = prefs.hapticOnBreakEnd,
+                            enableSound = prefs.soundOnBreakEnd,
+                        )
+                        updateSavedSessionBreak(updated, breakElapsed)
+                    }
+                    timerBridge.syncForegroundTimer()
+                }
+            }
+            TimerPhase.REFLECTION, TimerPhase.IDLE -> {
+                tickerJob?.cancel()
+                timerBridge.stopForegroundTimer()
+            }
+        }
+    }
+
+    private suspend fun persistSnapshot(
+        transform: (PersistedTimerState) -> PersistedTimerState,
+    ): PersistedTimerState {
+        return storeMutex.withLock {
+            val next = transform(currentPersisted)
+            currentPersisted = next
+            timerStateStore.writeState(next)
+            next
+        }
+    }
+
     fun updateTaskTitle(title: String) {
-        _timerState.update { it.copy(taskTitle = title.take(80)) }
+        val safeTitle = title.take(80)
+        _timerState.update { it.copy(taskTitle = safeTitle) }
+        viewModelScope.launch {
+            persistSnapshot {
+                it.copy(taskTitle = safeTitle, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+            if (_timerState.value.phase == TimerPhase.FLOWING || _timerState.value.phase == TimerPhase.PAUSED) {
+                timerBridge.syncForegroundTimer()
+            }
+        }
     }
 
     fun selectCategory(category: FlowCategory) {
@@ -254,6 +392,16 @@ class FlowmodoroViewModel(
         }
         viewModelScope.launch {
             preferencesRepository.setSelectedCategory(category.raw, defaultTag)
+            persistSnapshot {
+                it.copy(
+                    categoryRaw = category.raw,
+                    subTag = defaultTag,
+                    lastUpdatedEpoch = timeSource.currentTimeMillis(),
+                )
+            }
+            if (currentState.phase == TimerPhase.FLOWING || currentState.phase == TimerPhase.PAUSED) {
+                timerBridge.syncForegroundTimer()
+            }
         }
     }
 
@@ -261,6 +409,13 @@ class FlowmodoroViewModel(
         _timerState.update { it.copy(subTag = tag) }
         viewModelScope.launch {
             preferencesRepository.setSelectedSubTag(tag)
+            persistSnapshot {
+                it.copy(subTag = tag, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+            val phase = _timerState.value.phase
+            if (phase == TimerPhase.FLOWING || phase == TimerPhase.PAUSED) {
+                timerBridge.syncForegroundTimer()
+            }
         }
     }
 
@@ -271,6 +426,9 @@ class FlowmodoroViewModel(
         _timerState.update { it.copy(subTag = existing) }
         viewModelScope.launch {
             preferencesRepository.addCustomTag(existing)
+            persistSnapshot {
+                it.copy(subTag = existing, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
         }
     }
 
@@ -286,6 +444,11 @@ class FlowmodoroViewModel(
         }
         viewModelScope.launch {
             preferencesRepository.removeCustomTag(clean)
+            if (currentPersisted.subTag.equals(clean, ignoreCase = true)) {
+                persistSnapshot {
+                    it.copy(subTag = "General", lastUpdatedEpoch = timeSource.currentTimeMillis())
+                }
+            }
         }
     }
 
@@ -300,6 +463,9 @@ class FlowmodoroViewModel(
         }
         viewModelScope.launch {
             preferencesRepository.setBreakRatioDivisor(safe)
+            persistSnapshot {
+                it.copy(breakRatioDivisor = safe, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
         }
     }
 
@@ -324,9 +490,8 @@ class FlowmodoroViewModel(
     fun startFlow() {
         val current = _timerState.value
         if (current.phase != TimerPhase.IDLE) return
-        accumulatedFocusMillis = 0L
-        activeSegmentStartElapsed = SystemClock.elapsedRealtime()
-        val nowWall = System.currentTimeMillis()
+        val nowElapsed = timeSource.elapsedRealtime()
+        val nowWall = timeSource.currentTimeMillis()
         _timerState.update {
             it.copy(
                 phase = TimerPhase.FLOWING,
@@ -342,6 +507,24 @@ class FlowmodoroViewModel(
                 sessionStartedWallMillis = nowWall,
             )
         }
+        viewModelScope.launch {
+            persistSnapshot { prev ->
+                PersistedTimerState(
+                    phase = TimerPhase.FLOWING,
+                    taskTitle = current.taskTitle,
+                    categoryRaw = current.category.raw,
+                    subTag = current.subTag,
+                    breakRatioDivisor = current.breakRatioDivisor,
+                    accumulatedFocusMillis = 0L,
+                    activeSegmentStartElapsed = nowElapsed,
+                    sessionStartedWallMillis = nowWall,
+                    continuousFlowStreakSeconds = prev.continuousFlowStreakSeconds,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            timerBridge.cancelBreakCompletedNotification()
+            timerBridge.syncForegroundTimer()
+        }
         startFocusTicker()
     }
 
@@ -349,8 +532,10 @@ class FlowmodoroViewModel(
         val current = _timerState.value
         if (current.phase != TimerPhase.FLOWING) return
         tickerJob?.cancel()
-        accumulatedFocusMillis += (SystemClock.elapsedRealtime() - activeSegmentStartElapsed).coerceAtLeast(0L)
-        val secs = accumulatedFocusMillis / 1000L
+        val nowElapsed = timeSource.elapsedRealtime()
+        val nowWall = timeSource.currentTimeMillis()
+        val totalFocusMillis = TimerCalculations.computeElapsedFocusMillis(currentPersisted, timeSource)
+        val secs = totalFocusMillis / 1000L
         _timerState.update {
             it.copy(
                 phase = TimerPhase.PAUSED,
@@ -358,13 +543,35 @@ class FlowmodoroViewModel(
                 earnedBreakSeconds = FlowCalculator.calculateEarnedBreakSeconds(secs, it.breakRatioDivisor),
             )
         }
+        viewModelScope.launch {
+            persistSnapshot { prev ->
+                prev.copy(
+                    phase = TimerPhase.PAUSED,
+                    accumulatedFocusMillis = totalFocusMillis,
+                    activeSegmentStartElapsed = nowElapsed,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            timerBridge.syncForegroundTimer()
+        }
     }
 
     fun resumeFlow() {
         val current = _timerState.value
         if (current.phase != TimerPhase.PAUSED) return
-        activeSegmentStartElapsed = SystemClock.elapsedRealtime()
+        val nowElapsed = timeSource.elapsedRealtime()
+        val nowWall = timeSource.currentTimeMillis()
         _timerState.update { it.copy(phase = TimerPhase.FLOWING) }
+        viewModelScope.launch {
+            persistSnapshot { prev ->
+                prev.copy(
+                    phase = TimerPhase.FLOWING,
+                    activeSegmentStartElapsed = nowElapsed,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            timerBridge.syncForegroundTimer()
+        }
         startFocusTicker()
     }
 
@@ -377,18 +584,27 @@ class FlowmodoroViewModel(
                 distractionNotes = updatedList,
             )
         }
+        viewModelScope.launch {
+            persistSnapshot { prev ->
+                val updatedList = if (trimmed.isNotEmpty()) prev.distractionNotes + trimmed else prev.distractionNotes
+                prev.copy(
+                    distractionCount = prev.distractionCount + 1,
+                    distractionNotes = updatedList,
+                    lastUpdatedEpoch = timeSource.currentTimeMillis(),
+                )
+            }
+        }
     }
 
     fun finishFlowToReflection() {
         val current = _timerState.value
         if (current.phase != TimerPhase.FLOWING && current.phase != TimerPhase.PAUSED) return
         tickerJob?.cancel()
-        if (current.phase == TimerPhase.FLOWING) {
-            accumulatedFocusMillis += (SystemClock.elapsedRealtime() - activeSegmentStartElapsed).coerceAtLeast(0L)
-        }
-        val focusSeconds = (accumulatedFocusMillis / 1000L).coerceAtLeast(1L)
+        val focusMillis = TimerCalculations.computeElapsedFocusMillis(currentPersisted, timeSource).coerceAtLeast(1000L)
+        val focusSeconds = (focusMillis / 1000L).coerceAtLeast(1L)
         val earnedBreak = FlowCalculator.calculateEarnedBreakSeconds(focusSeconds, current.breakRatioDivisor)
         val newContinuous = current.continuousFlowStreakSeconds + focusSeconds
+        val nowWall = timeSource.currentTimeMillis()
         val combinedNotes = buildString {
             if (current.distractionNotes.isNotEmpty()) {
                 append("Distracciones anotadas:\n")
@@ -404,30 +620,65 @@ class FlowmodoroViewModel(
                 reflectionNotes = combinedNotes,
                 continuousFlowStreakSeconds = newContinuous,
                 suggestLongBreak = newContinuous >= 5400L,
-                sessionEndedWallMillis = System.currentTimeMillis(),
+                sessionEndedWallMillis = nowWall,
             )
+        }
+        viewModelScope.launch {
+            persistSnapshot { prev ->
+                prev.copy(
+                    phase = TimerPhase.REFLECTION,
+                    accumulatedFocusMillis = focusMillis,
+                    reflectionNotes = combinedNotes,
+                    continuousFlowStreakSeconds = newContinuous,
+                    suggestLongBreak = newContinuous >= 5400L,
+                    sessionEndedWallMillis = nowWall,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            timerBridge.stopForegroundTimer()
         }
     }
 
     fun updateReflectionQuality(quality: Int) {
-        _timerState.update { it.copy(reflectionQuality = quality.coerceIn(1, 5)) }
+        val safe = quality.coerceIn(1, 5)
+        _timerState.update { it.copy(reflectionQuality = safe) }
+        viewModelScope.launch {
+            persistSnapshot {
+                it.copy(reflectionQuality = safe, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+        }
     }
 
     fun updateReflectionNotes(notes: String) {
-        _timerState.update { it.copy(reflectionNotes = notes.take(300)) }
+        val safe = notes.take(300)
+        _timerState.update { it.copy(reflectionNotes = safe) }
+        viewModelScope.launch {
+            persistSnapshot {
+                it.copy(reflectionNotes = safe, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+        }
     }
 
     fun discardCurrentSession() {
         tickerJob?.cancel()
-        accumulatedFocusMillis = 0L
+        val streak = _timerState.value.continuousFlowStreakSeconds
         _timerState.update {
             TimerUiState(
                 category = it.category,
                 subTag = it.subTag,
                 breakRatioDivisor = it.breakRatioDivisor,
-                continuousFlowStreakSeconds = it.continuousFlowStreakSeconds,
+                continuousFlowStreakSeconds = streak,
                 snackbarMessage = "Bloque descartado",
             )
+        }
+        viewModelScope.launch {
+            storeMutex.withLock {
+                timerStateStore.clearActiveSession(keepContinuousStreakSeconds = streak)
+                currentPersisted = timerStateStore.readState()
+            }
+            timerBridge.cancelBreakAlarm()
+            timerBridge.cancelBreakCompletedNotification()
+            timerBridge.stopForegroundTimer()
         }
     }
 
@@ -438,7 +689,10 @@ class FlowmodoroViewModel(
         viewModelScope.launch {
             val saveResult = persistTimerSession(current, actualBreakSeconds = 0L)
             val savedIds = saveResult.getOrNull()
-            breakStartElapsed = SystemClock.elapsedRealtime()
+            val breakStart = timeSource.elapsedRealtime()
+            val nowWall = timeSource.currentTimeMillis()
+            val breakEndWall = nowWall + targetBreak * 1000L
+
             _timerState.update {
                 it.copy(
                     phase = TimerPhase.BREAK,
@@ -453,6 +707,20 @@ class FlowmodoroViewModel(
                     },
                 )
             }
+            persistSnapshot { prev ->
+                prev.copy(
+                    phase = TimerPhase.BREAK,
+                    savedRemoteSessionId = savedIds?.first,
+                    savedLocalSessionId = savedIds?.second,
+                    breakTotalSeconds = targetBreak,
+                    breakStartElapsed = breakStart,
+                    breakEndWallMillis = breakEndWall,
+                    breakCompletedNotified = false,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            timerBridge.scheduleBreakAlarm(targetBreak)
+            timerBridge.syncForegroundTimer()
             startBreakTicker()
         }
     }
@@ -462,18 +730,18 @@ class FlowmodoroViewModel(
         if (current.phase != TimerPhase.REFLECTION) return
         viewModelScope.launch {
             val result = persistTimerSession(current, actualBreakSeconds = 0L)
-            accumulatedFocusMillis = 0L
             val savedMsg = if (currentUserId != null) {
                 "Sesión guardada en tu cuenta"
             } else {
                 "Sesión guardada en tu dispositivo"
             }
+            val streak = current.continuousFlowStreakSeconds
             _timerState.update {
                 TimerUiState(
                     category = it.category,
                     subTag = it.subTag,
                     breakRatioDivisor = it.breakRatioDivisor,
-                    continuousFlowStreakSeconds = it.continuousFlowStreakSeconds,
+                    continuousFlowStreakSeconds = streak,
                     snackbarMessage = if (result.isSuccess) {
                         savedMsg
                     } else {
@@ -481,18 +749,44 @@ class FlowmodoroViewModel(
                     },
                 )
             }
+            storeMutex.withLock {
+                timerStateStore.clearActiveSession(keepContinuousStreakSeconds = streak)
+                currentPersisted = timerStateStore.readState()
+            }
+            timerBridge.cancelBreakAlarm()
+            timerBridge.stopForegroundTimer()
         }
     }
 
     fun extendBreakTwoMinutes() {
         val current = _timerState.value
         if (current.phase != TimerPhase.BREAK) return
+        val nowWall = timeSource.currentTimeMillis()
+        val newTotal = current.breakTotalSeconds + 120L
+        val updatedRemaining = (current.breakRemainingSeconds + 120L)
         _timerState.update {
             it.copy(
-                breakTotalSeconds = it.breakTotalSeconds + 120L,
-                breakRemainingSeconds = it.breakRemainingSeconds + 120L,
+                breakTotalSeconds = newTotal,
+                breakRemainingSeconds = updatedRemaining,
                 breakCompletedNotice = false,
             )
+        }
+        viewModelScope.launch {
+            val updated = persistSnapshot { prev ->
+                val rem = (newTotal - TimerCalculations.computeBreakElapsedSeconds(prev, timeSource)).coerceAtLeast(0L)
+                prev.copy(
+                    breakTotalSeconds = newTotal,
+                    breakEndWallMillis = nowWall + rem * 1000L,
+                    breakCompletedNotified = false,
+                    lastUpdatedEpoch = nowWall,
+                )
+            }
+            val rem = TimerCalculations.computeBreakRemainingSeconds(updated, timeSource)
+            if (rem > 0L) {
+                timerBridge.scheduleBreakAlarm(rem)
+            }
+            timerBridge.cancelBreakCompletedNotification()
+            timerBridge.syncForegroundTimer()
         }
         if (tickerJob?.isActive != true) {
             startBreakTicker()
@@ -503,27 +797,29 @@ class FlowmodoroViewModel(
         val current = _timerState.value
         if (current.phase != TimerPhase.BREAK) return
         tickerJob?.cancel()
-        val elapsedBreak = ((SystemClock.elapsedRealtime() - breakStartElapsed) / 1000L)
+        val elapsedBreak = TimerCalculations.computeBreakElapsedSeconds(currentPersisted, timeSource)
             .coerceAtLeast(current.breakElapsedSeconds)
-        val savedRemoteId = current.savedRemoteSessionId
-        val savedLocalId = current.savedLocalSessionId
+        val snapshot = currentPersisted
         viewModelScope.launch {
-            if (currentUserId != null && firestoreRepository != null && !savedRemoteId.isNullOrBlank()) {
-                firestoreRepository.updateActualBreak(currentUserId, savedRemoteId, elapsedBreak)
-            } else if (savedLocalId != null) {
-                localDao.updateActualBreak(savedLocalId, elapsedBreak)
-            }
+            updateSavedSessionBreak(snapshot, elapsedBreak)
             val resetStreak = elapsedBreak >= 900L
-            accumulatedFocusMillis = 0L
+            val nextStreak = if (resetStreak) 0L else current.continuousFlowStreakSeconds
             _timerState.update {
                 TimerUiState(
                     category = it.category,
                     subTag = it.subTag,
                     breakRatioDivisor = it.breakRatioDivisor,
-                    continuousFlowStreakSeconds = if (resetStreak) 0L else it.continuousFlowStreakSeconds,
+                    continuousFlowStreakSeconds = nextStreak,
                     snackbarMessage = "Descanso registrado. ¡Listo para el siguiente flujo!",
                 )
             }
+            storeMutex.withLock {
+                timerStateStore.clearActiveSession(keepContinuousStreakSeconds = nextStreak)
+                currentPersisted = timerStateStore.readState()
+            }
+            timerBridge.cancelBreakAlarm()
+            timerBridge.cancelBreakCompletedNotification()
+            timerBridge.stopForegroundTimer()
         }
     }
 
@@ -551,7 +847,7 @@ class FlowmodoroViewModel(
         val safeFocusSecs = (focusMinutes.coerceIn(1, 480) * 60L)
         val safeBreakSecs = (breakMinutes.coerceIn(0, 120) * 60L)
         val divisor = _timerState.value.breakRatioDivisor
-        val now = System.currentTimeMillis()
+        val now = timeSource.currentTimeMillis()
         val session = FlowSession(
             taskTitle = taskTitle.trim().ifEmpty { "${category.label} · $subTag" },
             category = category,
@@ -611,6 +907,16 @@ class FlowmodoroViewModel(
         _timerState.update { it.copy(snackbarMessage = null) }
     }
 
+    private suspend fun updateSavedSessionBreak(snapshot: PersistedTimerState, elapsedBreak: Long) {
+        val savedRemoteId = snapshot.savedRemoteSessionId
+        val savedLocalId = snapshot.savedLocalSessionId
+        if (currentUserId != null && firestoreRepository != null && !savedRemoteId.isNullOrBlank()) {
+            firestoreRepository.updateActualBreak(currentUserId, savedRemoteId, elapsedBreak)
+        } else if (savedLocalId != null) {
+            localDao.updateActualBreak(savedLocalId, elapsedBreak)
+        }
+    }
+
     private suspend fun persistTimerSession(
         state: TimerUiState,
         actualBreakSeconds: Long,
@@ -647,16 +953,14 @@ class FlowmodoroViewModel(
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive) {
-                val totalMillis = accumulatedFocusMillis +
-                    (SystemClock.elapsedRealtime() - activeSegmentStartElapsed).coerceAtLeast(0L)
-                val secs = totalMillis / 1000L
+                val secs = TimerCalculations.computeElapsedFocusSeconds(currentPersisted, timeSource)
                 _timerState.update { state ->
                     state.copy(
                         elapsedFocusSeconds = secs,
                         earnedBreakSeconds = FlowCalculator.calculateEarnedBreakSeconds(secs, state.breakRatioDivisor),
                     )
                 }
-                delay(250L)
+                delay(TICK_INTERVAL_MILLIS)
             }
         }
     }
@@ -665,9 +969,10 @@ class FlowmodoroViewModel(
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive) {
-                val elapsedBreak = ((SystemClock.elapsedRealtime() - breakStartElapsed) / 1000L).coerceAtLeast(0L)
+                val snapshot = currentPersisted
+                val elapsedBreak = TimerCalculations.computeBreakElapsedSeconds(snapshot, timeSource)
+                val remaining = TimerCalculations.computeBreakRemainingSeconds(snapshot, timeSource)
                 val current = _timerState.value
-                val remaining = (current.breakTotalSeconds - elapsedBreak).coerceAtLeast(0L)
                 val justCompleted = remaining == 0L && !current.breakCompletedNotice
                 _timerState.update {
                     it.copy(
@@ -677,21 +982,24 @@ class FlowmodoroViewModel(
                     )
                 }
                 if (justCompleted) {
-                    val prefs = preferences.value
-                    feedbackPlayer.playBreakFinishedFeedback(
-                        enableHaptic = prefs.hapticOnBreakEnd,
-                        enableSound = prefs.soundOnBreakEnd,
-                    )
-                    val savedRemoteId = current.savedRemoteSessionId
-                    val savedLocalId = current.savedLocalSessionId
-                    if (currentUserId != null && firestoreRepository != null && !savedRemoteId.isNullOrBlank()) {
-                        firestoreRepository.updateActualBreak(currentUserId, savedRemoteId, elapsedBreak)
-                    } else if (savedLocalId != null) {
-                        localDao.updateActualBreak(savedLocalId, elapsedBreak)
+                    if (!snapshot.breakCompletedNotified) {
+                        persistSnapshot {
+                            it.copy(
+                                breakCompletedNotified = true,
+                                lastUpdatedEpoch = timeSource.currentTimeMillis(),
+                            )
+                        }
+                        val prefs = preferences.value
+                        feedbackPlayer.playBreakFinishedFeedback(
+                            enableHaptic = prefs.hapticOnBreakEnd,
+                            enableSound = prefs.soundOnBreakEnd,
+                        )
                     }
+                    updateSavedSessionBreak(snapshot, elapsedBreak)
+                    timerBridge.syncForegroundTimer()
                     break
                 }
-                delay(250L)
+                delay(TICK_INTERVAL_MILLIS)
             }
         }
     }
@@ -704,5 +1012,6 @@ class FlowmodoroViewModel(
     private companion object {
         const val TAG = "FlowmodoroVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val TICK_INTERVAL_MILLIS = 250L
     }
 }

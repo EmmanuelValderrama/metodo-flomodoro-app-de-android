@@ -8,10 +8,14 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 
-class BreakFeedbackPlayer(context: Context) {
+interface BreakFeedbackNotifier {
+    fun playBreakFinishedFeedback(enableHaptic: Boolean, enableSound: Boolean)
+}
+
+class BreakFeedbackPlayer(context: Context) : BreakFeedbackNotifier {
     private val appContext = context.applicationContext
 
-    fun playBreakFinishedFeedback(enableHaptic: Boolean, enableSound: Boolean) {
+    override fun playBreakFinishedFeedback(enableHaptic: Boolean, enableSound: Boolean) {
         if (enableHaptic) {
             triggerHaptic()
         }

@@ -26,7 +26,20 @@ data class FlowPreferences(
     val skipSignIn: Boolean = false,
 )
 
-class FlowPreferencesRepository(private val context: Context) {
+interface FlowPreferencesStorage {
+    val preferences: Flow<FlowPreferences>
+    suspend fun setBreakRatioDivisor(divisor: Int)
+    suspend fun setDailyGoalMinutes(minutes: Int)
+    suspend fun setHapticOnBreakEnd(enabled: Boolean)
+    suspend fun setSoundOnBreakEnd(enabled: Boolean)
+    suspend fun setSelectedCategory(category: String, defaultTag: String)
+    suspend fun setSelectedSubTag(subTag: String)
+    suspend fun addCustomTag(tag: String)
+    suspend fun removeCustomTag(tag: String)
+    suspend fun setSkipSignIn(skip: Boolean)
+}
+
+class FlowPreferencesRepository(private val context: Context) : FlowPreferencesStorage {
 
     private object Keys {
         val BREAK_RATIO_DIVISOR = intPreferencesKey("break_ratio_divisor")
@@ -40,7 +53,7 @@ class FlowPreferencesRepository(private val context: Context) {
         val SKIP_SIGN_IN = booleanPreferencesKey("skip_sign_in")
     }
 
-    val preferences: Flow<FlowPreferences> = context.flowDataStore.data.map { prefs ->
+    override val preferences: Flow<FlowPreferences> = context.flowDataStore.data.map { prefs ->
         FlowPreferences(
             breakRatioDivisor = (prefs[Keys.BREAK_RATIO_DIVISOR] ?: 5).coerceIn(3, 8),
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 120).coerceIn(30, 600),
@@ -54,34 +67,34 @@ class FlowPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setBreakRatioDivisor(divisor: Int) {
+    override suspend fun setBreakRatioDivisor(divisor: Int) {
         context.flowDataStore.edit { it[Keys.BREAK_RATIO_DIVISOR] = divisor.coerceIn(3, 8) }
     }
 
-    suspend fun setDailyGoalMinutes(minutes: Int) {
+    override suspend fun setDailyGoalMinutes(minutes: Int) {
         context.flowDataStore.edit { it[Keys.DAILY_GOAL_MINUTES] = minutes.coerceIn(30, 600) }
     }
 
-    suspend fun setHapticOnBreakEnd(enabled: Boolean) {
+    override suspend fun setHapticOnBreakEnd(enabled: Boolean) {
         context.flowDataStore.edit { it[Keys.HAPTIC_ON_BREAK_END] = enabled }
     }
 
-    suspend fun setSoundOnBreakEnd(enabled: Boolean) {
+    override suspend fun setSoundOnBreakEnd(enabled: Boolean) {
         context.flowDataStore.edit { it[Keys.SOUND_ON_BREAK_END] = enabled }
     }
 
-    suspend fun setSelectedCategory(category: String, defaultTag: String) {
+    override suspend fun setSelectedCategory(category: String, defaultTag: String) {
         context.flowDataStore.edit {
             it[Keys.SELECTED_CATEGORY] = category
             it[Keys.SELECTED_SUB_TAG] = defaultTag
         }
     }
 
-    suspend fun setSelectedSubTag(subTag: String) {
+    override suspend fun setSelectedSubTag(subTag: String) {
         context.flowDataStore.edit { it[Keys.SELECTED_SUB_TAG] = subTag }
     }
 
-    suspend fun addCustomTag(tag: String) {
+    override suspend fun addCustomTag(tag: String) {
         val clean = tag.trim().take(24)
         if (clean.isEmpty()) return
         context.flowDataStore.edit { prefs ->
@@ -97,7 +110,7 @@ class FlowPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun removeCustomTag(tag: String) {
+    override suspend fun removeCustomTag(tag: String) {
         val clean = tag.trim()
         if (clean.isEmpty()) return
         context.flowDataStore.edit { prefs ->
@@ -111,7 +124,7 @@ class FlowPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setSkipSignIn(skip: Boolean) {
+    override suspend fun setSkipSignIn(skip: Boolean) {
         context.flowDataStore.edit { it[Keys.SKIP_SIGN_IN] = skip }
     }
 }

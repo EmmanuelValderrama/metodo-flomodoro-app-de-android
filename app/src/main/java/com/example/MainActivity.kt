@@ -59,7 +59,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.FlowDatabase
 import com.example.data.preferences.FlowPreferencesRepository
+import com.example.data.preferences.TimerStateStore
 import com.example.data.remote.FirestoreFlowSessionRepository
+import com.example.service.AndroidTimerPlatformBridge
+import com.example.service.TimerNotificationHelper
 import com.example.ui.FlowmodoroViewModel
 import com.example.ui.UiState
 import com.example.ui.auth.AuthScreen
@@ -74,6 +77,7 @@ import com.example.ui.theme.BlueBellContainer
 import com.example.ui.theme.FlowmodoroTheme
 import com.example.ui.theme.InkBlack
 import com.example.util.BreakFeedbackPlayer
+import com.example.util.SystemTimeSource
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -95,12 +99,18 @@ enum class FlowTab(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TimerNotificationHelper.ensureChannels(applicationContext)
         enableEdgeToEdge()
         setContent {
             FlowmodoroTheme {
                 AppNavigation()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        TimerNotificationHelper.cancelReflectionReadyNotification(applicationContext)
     }
 }
 
@@ -184,13 +194,18 @@ fun FlowmodoroApp(
                     null
                 }
                 val localDao = FlowDatabase.getInstance(app).flowSessionDao()
+                val timerStateStore = TimerStateStore(app, SystemTimeSource)
+                val timerBridge = AndroidTimerPlatformBridge(app, SystemTimeSource)
                 val feedbackPlayer = BreakFeedbackPlayer(app)
                 FlowmodoroViewModel(
                     currentUserId = currentUserId,
                     firestoreRepository = firestoreRepo,
                     localDao = localDao,
                     preferencesRepository = prefsRepo,
+                    timerStateStore = timerStateStore,
+                    timerBridge = timerBridge,
                     feedbackPlayer = feedbackPlayer,
+                    timeSource = SystemTimeSource,
                 )
             }
         },

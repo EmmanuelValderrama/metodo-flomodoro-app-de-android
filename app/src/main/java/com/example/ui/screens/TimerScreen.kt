@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -43,6 +51,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.School
@@ -70,9 +79,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +104,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.preferences.FlowPreferences
 import com.example.domain.FlowCalculator
@@ -99,6 +114,8 @@ import com.example.domain.FlowCategory
 import com.example.domain.FlowStage
 import com.example.domain.FlowStageSnapshot
 import com.example.domain.FlowStatsSummary
+import com.example.service.BreakAlarmScheduler
+import com.example.service.TimerNotificationHelper
 import com.example.ui.TimerPhase
 import com.example.ui.TimerUiState
 import com.example.ui.theme.BlueBell
@@ -150,10 +167,48 @@ fun TimerScreen(
     onToggleSound: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     var showDistractionDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var showCustomTagDialog by remember { mutableStateOf(false) }
+    var requestedNotificationOnce by rememberSaveable { mutableStateOf(false) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(TimerNotificationHelper.hasNotificationPermission(context))
+    }
+    var hasExactAlarmPermission by remember {
+        mutableStateOf(BreakAlarmScheduler.canScheduleExactAlarms(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = TimerNotificationHelper.hasNotificationPermission(context)
+                hasExactAlarmPermission = BreakAlarmScheduler.canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotificationPermission = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+    }
+
+    val handleStartFlow: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission &&
+            !requestedNotificationOnce
+        ) {
+            requestedNotificationOnce = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        onStartFlow()
+    }
 
     val stageSnapshot = remember(timerState.elapsedFocusSeconds) {
         FlowCalculator.computeFlowStage(timerState.elapsedFocusSeconds)
@@ -323,7 +378,7 @@ fun TimerScreen(
                         CircularTimerActionCluster(
                             timerState = timerState,
                             accentColor = activeAccent,
-                            onStartFlow = onStartFlow,
+                            onStartFlow = handleStartFlow,
                             onPauseFlow = onPauseFlow,
                             onResumeFlow = onResumeFlow,
                             onFinishFlow = onFinishFlow,
@@ -409,6 +464,29 @@ fun TimerScreen(
                 preferences = preferences,
                 isSignedIn = isSignedIn,
                 userEmail = userEmail,
+                hasNotificationPermission = hasNotificationPermission,
+                hasExactAlarmPermission = hasExactAlarmPermission,
+                onRequestNotifications = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        if (!requestedNotificationOnce) {
+                            requestedNotificationOnce = true
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }
+                    }
+                },
+                onRequestExactAlarm = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                        runCatching { context.startActivity(intent) }
+                    }
+                },
                 onConnectGoogle = {
                     showSettingsSheet = false
                     onConnectGoogle()
@@ -1506,6 +1584,10 @@ private fun TimerSettingsSheet(
     preferences: FlowPreferences,
     isSignedIn: Boolean,
     userEmail: String?,
+    hasNotificationPermission: Boolean,
+    hasExactAlarmPermission: Boolean,
+    onRequestNotifications: () -> Unit,
+    onRequestExactAlarm: () -> Unit,
     onConnectGoogle: () -> Unit,
     onSignOut: () -> Unit,
     onSelectRatio: (Int) -> Unit,
@@ -1517,6 +1599,7 @@ private fun TimerSettingsSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 8.dp),
     ) {
         Text(
@@ -1673,6 +1756,83 @@ private fun TimerSettingsSheet(
                 checked = preferences.soundOnBreakEnd,
                 onCheckedChange = onToggleSound,
             )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Background timer reliability card (Notifications & Exact Alarm)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (hasNotificationPermission && hasExactAlarmPermission) {
+                NeonIceContainer.copy(alpha = 0.55f)
+            } else {
+                BurgundyContainer.copy(alpha = 0.45f)
+            },
+            border = BorderStroke(
+                1.dp,
+                if (hasNotificationPermission && hasExactAlarmPermission) {
+                    NeonIce.copy(alpha = 0.45f)
+                } else {
+                    BurgundyBright.copy(alpha = 0.5f)
+                },
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (hasNotificationPermission) {
+                            Icons.Filled.NotificationsActive
+                        } else {
+                            Icons.Filled.Alarm
+                        },
+                        contentDescription = null,
+                        tint = if (hasNotificationPermission && hasExactAlarmPermission) NeonIce else BurgundyBright,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Temporizador en segundo plano",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                Text(
+                    text = when {
+                        !hasNotificationPermission -> "Activa las notificaciones para ver el cronómetro en la barra y recibir el aviso de fin de descanso."
+                        !hasExactAlarmPermission -> "Permite alarmas exactas para que el fin de descanso suene puntual con la pantalla apagada."
+                        else -> "Notificación persistente y alarma puntual activas incluso con el teléfono bloqueado."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!hasNotificationPermission || !hasExactAlarmPermission) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!hasNotificationPermission) {
+                            OutlinedButton(
+                                onClick = onRequestNotifications,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("request_notifications_button"),
+                            ) {
+                                Text("Activar notificaciones")
+                            }
+                        }
+                        if (!hasExactAlarmPermission) {
+                            OutlinedButton(
+                                onClick = onRequestExactAlarm,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("request_exact_alarm_button"),
+                            ) {
+                                Text("Alarmas exactas")
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
