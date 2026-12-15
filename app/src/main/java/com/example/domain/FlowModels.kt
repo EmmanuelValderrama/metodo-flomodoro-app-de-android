@@ -37,6 +37,7 @@ enum class HistoryFilter(val label: String) {
 
 data class FlowSession(
     val id: Long = 0L,
+    val remoteId: String = "",
     val taskTitle: String,
     val category: FlowCategory,
     val subTag: String,
@@ -78,6 +79,28 @@ data class TagBreakdown(
     val avgFocusMinutes: Int,
 )
 
+data class StageDistributionItem(
+    val stage: FlowStage,
+    val sessionCount: Int,
+    val percent: Int,
+)
+
+data class FatigueBucketInsight(
+    val label: String,
+    val sessionCount: Int,
+    val avgQuality: Float,
+    val totalFocusMinutes: Int,
+)
+
+data class HeatmapDayPoint(
+    val dateLabel: String,
+    val dayNumber: Int,
+    val dayOfWeekMon0: Int,
+    val dayStartMillis: Long,
+    val focusMinutes: Int,
+    val goalMet: Boolean,
+)
+
 enum class FlowStage(
     val stepNumber: Int,
     val title: String,
@@ -103,6 +126,10 @@ data class FlowStageSnapshot(
 data class FlowStatsSummary(
     val totalFocusSeconds: Long = 0L,
     val totalBreakSeconds: Long = 0L,
+    val totalEarnedBreakSeconds: Long = 0L,
+    val breakAdherencePercent: Int = 0,
+    val skippedBreakSessions: Int = 0,
+    val breakRatioDivisor: Int = 5,
     val studyFocusSeconds: Long = 0L,
     val workFocusSeconds: Long = 0L,
     val sessionCount: Int = 0,
@@ -112,8 +139,25 @@ data class FlowStatsSummary(
     val longestSessionSeconds: Long = 0L,
     val avgFocusQuality: Float = 0f,
     val totalDistractions: Int = 0,
+    val distractionsPerHour: Float = 0f,
+    val cleanSessionsPercent: Int = 0,
+    val topDistractionTag: String? = null,
+    val topDistractionTimeSlot: String? = null,
     val todayFocusSeconds: Long = 0L,
+    val dailyGoalMinutes: Int = 120,
     val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0,
+    val flow20PlusRatePercent: Int = 0,
+    val deepFlowRatePercent: Int = 0,
+    val struggleRatePercent: Int = 0,
+    val stageDistribution: List<StageDistributionItem> = emptyList(),
+    val fatigueBuckets: List<FatigueBucketInsight> = emptyList(),
+    val optimalDurationLabel: String? = null,
+    val fatigueDropoffHint: String? = null,
+    val heatmapDays: List<HeatmapDayPoint> = emptyList(),
+    val activeDaysLast30: Int = 0,
+    val goalMetDaysLast30: Int = 0,
+    val goalCompletionPercentLast30: Int = 0,
     val dailySeries: List<DailySeriesPoint> = emptyList(),
     val timeOfDayInsights: List<TimeSlotInsight> = emptyList(),
     val topTags: List<TagBreakdown> = emptyList(),
@@ -205,6 +249,8 @@ object FlowCalculator {
     fun computeStats(
         allSessions: List<FlowSession>,
         period: StatsPeriod,
+        dailyGoalMinutes: Int = 120,
+        breakRatioDivisor: Int = 5,
         nowMillis: Long = System.currentTimeMillis(),
     ): FlowStatsSummary {
         val startOfToday = startOfDayMillis(nowMillis)
@@ -221,6 +267,12 @@ object FlowCalculator {
         val filtered = allSessions.filter { it.endedAtMillis >= periodStartMillis }
         val totalFocus = filtered.sumOf { it.focusSeconds }
         val totalBreak = filtered.sumOf { it.actualBreakSeconds }
+        val totalEarnedBreak = filtered.sumOf { it.earnedBreakSeconds }
+        val breakAdherencePercent = if (totalEarnedBreak > 0L) {
+            ((totalBreak.toDouble() / totalEarnedBreak.toDouble()) * 100.0).toInt().coerceIn(0, 999)
+        } else 0
+        val skippedBreakSessions = filtered.count { it.actualBreakSeconds == 0L }
+
         val studyList = filtered.filter { it.category == FlowCategory.STUDY }
         val workList = filtered.filter { it.category == FlowCategory.WORK }
 
@@ -232,7 +284,52 @@ object FlowCalculator {
             0f
         }
         val totalDistractions = filtered.sumOf { it.distractionCount }
+        val distractionsPerHour = if (totalFocus >= 60L) {
+            (totalDistractions.toDouble() / (totalFocus.toDouble() / 3600.0)).toFloat()
+        } else 0f
+        val cleanSessionsCount = filtered.count { it.distractionCount == 0 }
+        val cleanSessionsPercent = if (filtered.isNotEmpty()) {
+            ((cleanSessionsCount * 100f) / filtered.size.toFloat()).toInt()
+        } else 0
+
+        val topDistractionTag = filtered
+            .filter { it.distractionCount > 0 }
+            .groupBy { "${it.category.label} · ${it.subTag}" }
+            .mapValues { (_, list) -> list.sumOf { it.distractionCount } }
+            .maxByOrNull { it.value }
+            ?.let { "${it.key} (${it.value})" }
+
+        val topDistractionTimeSlot = buildTopDistractionTimeSlot(filtered)
+
         val streak = computeStreakDays(allSessions, nowMillis)
+        val longestStreak = computeLongestStreakDays(allSessions)
+        val stageDist = buildStageDistribution(filtered)
+        val struggleCount = stageDist.firstOrNull { it.stage == FlowStage.STRUGGLE }?.sessionCount ?: 0
+        val flowCount = stageDist.firstOrNull { it.stage == FlowStage.FLOW }?.sessionCount ?: 0
+        val deepFlowCount = stageDist.firstOrNull { it.stage == FlowStage.DEEP_FLOW }?.sessionCount ?: 0
+        val flow20PlusRate = if (filtered.isNotEmpty()) {
+            (((flowCount + deepFlowCount) * 100f) / filtered.size.toFloat()).toInt()
+        } else 0
+        val deepFlowRate = if (filtered.isNotEmpty()) {
+            ((deepFlowCount * 100f) / filtered.size.toFloat()).toInt()
+        } else 0
+        val struggleRate = if (filtered.isNotEmpty()) {
+            ((struggleCount * 100f) / filtered.size.toFloat()).toInt()
+        } else 0
+
+        val fatigueBuckets = buildFatigueBuckets(filtered)
+        val nonEmptyBuckets = fatigueBuckets.filter { it.sessionCount > 0 }
+        val optimalBucket = nonEmptyBuckets
+            .maxWithOrNull(compareBy<FatigueBucketInsight> { it.avgQuality }.thenBy { it.sessionCount })
+        val optimalLabel = optimalBucket?.let { "${it.label} (${"%.1f".format(it.avgQuality)}★)" }
+        val fatigueDropoffHint = computeFatigueDropoffHint(fatigueBuckets)
+
+        val safeGoal = dailyGoalMinutes.coerceIn(30, 600)
+        val heatmap = buildHeatmapDays(allSessions, safeGoal, nowMillis, daysCount = 30)
+        val activeDays30 = heatmap.count { it.focusMinutes > 0 }
+        val goalMet30 = heatmap.count { it.goalMet }
+        val goalPct30 = ((goalMet30 * 100f) / 30f).toInt()
+
         val weeklySeries = buildDailySeries(allSessions, nowMillis, daysCount = 7)
         val timeSlots = buildTimeSlotInsights(filtered)
         val topTags = filtered
@@ -253,6 +350,10 @@ object FlowCalculator {
         return FlowStatsSummary(
             totalFocusSeconds = totalFocus,
             totalBreakSeconds = totalBreak,
+            totalEarnedBreakSeconds = totalEarnedBreak,
+            breakAdherencePercent = breakAdherencePercent,
+            skippedBreakSessions = skippedBreakSessions,
+            breakRatioDivisor = breakRatioDivisor.coerceIn(3, 8),
             studyFocusSeconds = studyList.sumOf { it.focusSeconds },
             workFocusSeconds = workList.sumOf { it.focusSeconds },
             sessionCount = filtered.size,
@@ -262,12 +363,127 @@ object FlowCalculator {
             longestSessionSeconds = longestSession,
             avgFocusQuality = avgQuality,
             totalDistractions = totalDistractions,
+            distractionsPerHour = distractionsPerHour,
+            cleanSessionsPercent = cleanSessionsPercent,
+            topDistractionTag = topDistractionTag,
+            topDistractionTimeSlot = topDistractionTimeSlot,
             todayFocusSeconds = todayFocusSeconds,
+            dailyGoalMinutes = safeGoal,
             currentStreakDays = streak,
+            longestStreakDays = longestStreak,
+            flow20PlusRatePercent = flow20PlusRate,
+            deepFlowRatePercent = deepFlowRate,
+            struggleRatePercent = struggleRate,
+            stageDistribution = stageDist,
+            fatigueBuckets = fatigueBuckets,
+            optimalDurationLabel = optimalLabel,
+            fatigueDropoffHint = fatigueDropoffHint,
+            heatmapDays = heatmap,
+            activeDaysLast30 = activeDays30,
+            goalMetDaysLast30 = goalMet30,
+            goalCompletionPercentLast30 = goalPct30,
             dailySeries = weeklySeries,
             timeOfDayInsights = timeSlots,
             topTags = topTags,
         )
+    }
+
+    private fun buildTopDistractionTimeSlot(sessions: List<FlowSession>): String? {
+        val withDistractions = sessions.filter { it.distractionCount > 0 }
+        if (withDistractions.isEmpty()) return null
+        fun slotName(millis: Long): String {
+            val cal = Calendar.getInstance().apply { timeInMillis = millis }
+            return when (cal.get(Calendar.HOUR_OF_DAY)) {
+                in 5..11 -> "Mañana"
+                in 12..18 -> "Tarde"
+                else -> "Noche"
+            }
+        }
+        return withDistractions
+            .groupBy { slotName(it.startedAtMillis) }
+            .mapValues { (_, list) -> list.sumOf { it.distractionCount } }
+            .maxByOrNull { it.value }
+            ?.let { "${it.key} (${it.value})" }
+    }
+
+    private fun computeFatigueDropoffHint(buckets: List<FatigueBucketInsight>): String? {
+        val populated = buckets.withIndex().filter { it.value.sessionCount > 0 }
+        if (populated.size < 2) return null
+        val peak = populated.maxWithOrNull(compareBy<IndexedValue<FatigueBucketInsight>> { it.value.avgQuality }.thenBy { it.index })
+            ?: return null
+        val afterPeakDrop = populated
+            .filter { it.index > peak.index && (peak.value.avgQuality - it.value.avgQuality) >= 0.4f }
+            .minByOrNull { it.index }
+        return if (afterPeakDrop != null) {
+            "Tu concentración suele caer en ${afterPeakDrop.value.label}; conviene pausar tras ${peak.value.label}."
+        } else {
+            "Mantienes buena calidad de enfoque incluso en bloques largos."
+        }
+    }
+
+    private fun buildStageDistribution(sessions: List<FlowSession>): List<StageDistributionItem> {
+        val total = sessions.size.coerceAtLeast(1)
+        return FlowStage.entries.map { stage ->
+            val count = sessions.count { computeFlowStage(it.focusSeconds).currentStage == stage }
+            val pct = if (sessions.isNotEmpty()) ((count * 100f) / total.toFloat()).toInt() else 0
+            StageDistributionItem(
+                stage = stage,
+                sessionCount = count,
+                percent = pct,
+            )
+        }
+    }
+
+    private fun buildFatigueBuckets(sessions: List<FlowSession>): List<FatigueBucketInsight> {
+        val defs = listOf(
+            "< 15m" to { secs: Long -> secs < 900L },
+            "15–30m" to { secs: Long -> secs in 900L until 1800L },
+            "30–50m" to { secs: Long -> secs in 1800L until 3000L },
+            "50m+" to { secs: Long -> secs >= 3000L },
+        )
+        return defs.map { (label, pred) ->
+            val group = sessions.filter { pred(it.focusSeconds) }
+            val avgQ = if (group.isNotEmpty()) group.map { it.focusQuality }.average().toFloat() else 0f
+            val totalMin = (group.sumOf { it.focusSeconds } / 60L).toInt()
+            FatigueBucketInsight(
+                label = label,
+                sessionCount = group.size,
+                avgQuality = avgQ,
+                totalFocusMinutes = totalMin,
+            )
+        }
+    }
+
+    private fun buildHeatmapDays(
+        sessions: List<FlowSession>,
+        dailyGoalMinutes: Int,
+        nowMillis: Long,
+        daysCount: Int,
+    ): List<HeatmapDayPoint> {
+        val monthNames = arrayOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+        val list = mutableListOf<HeatmapDayPoint>()
+        for (offset in (daysCount - 1) downTo 0) {
+            val dayStart = startOfDayMillis(nowMillis - offset * DAY_MILLIS)
+            val nextDayStart = dayStart + DAY_MILLIS
+            val cal = Calendar.getInstance().apply { timeInMillis = dayStart }
+            val dayNum = cal.get(Calendar.DAY_OF_MONTH)
+            val label = "$dayNum ${monthNames[cal.get(Calendar.MONTH)]}"
+            // Calendar.MONDAY=2 -> 0, ..., Calendar.SUNDAY=1 -> 6
+            val dowMon0 = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+            val mins = (sessions.filter { it.endedAtMillis in dayStart until nextDayStart }
+                .sumOf { it.focusSeconds } / 60L).toInt()
+            list.add(
+                HeatmapDayPoint(
+                    dateLabel = label,
+                    dayNumber = dayNum,
+                    dayOfWeekMon0 = dowMon0,
+                    dayStartMillis = dayStart,
+                    focusMinutes = mins,
+                    goalMet = mins >= dailyGoalMinutes,
+                ),
+            )
+        }
+        return list
     }
 
     private fun computeStreakDays(sessions: List<FlowSession>, nowMillis: Long): Int {
@@ -287,6 +503,23 @@ object FlowCalculator {
             cursor = startOfDayMillis(cursor - DAY_MILLIS)
         }
         return streak
+    }
+
+    private fun computeLongestStreakDays(sessions: List<FlowSession>): Int {
+        if (sessions.isEmpty()) return 0
+        val sortedDays = sessions.map { startOfDayMillis(it.endedAtMillis) }.distinct().sorted()
+        var best = 1
+        var current = 1
+        for (i in 1 until sortedDays.size) {
+            val expectedNext = startOfDayMillis(sortedDays[i - 1] + DAY_MILLIS + 3_600_000L)
+            if (sortedDays[i] == expectedNext) {
+                current++
+                if (current > best) best = current
+            } else {
+                current = 1
+            }
+        }
+        return best
     }
 
     private fun buildDailySeries(

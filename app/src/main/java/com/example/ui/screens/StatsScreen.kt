@@ -191,6 +191,18 @@ fun StatsScreen(
                 // Weekly Stacked Bar Chart (Canvas)
                 WeeklyFlowChartCard(dailySeries = statsSummary.dailySeries)
 
+                // Stage distribution (% Deep Flow)
+                StageDistributionCard(statsSummary = statsSummary)
+
+                // Break discipline & distraction rate
+                BreakDisciplineAndDistractionsCard(statsSummary = statsSummary)
+
+                // Fatigue curve (Quality vs Duration)
+                FatigueCurveCard(statsSummary = statsSummary)
+
+                // 28-day consistency & daily goal heatmap
+                ConsistencyHeatmapCard(statsSummary = statsSummary)
+
                 // Time-of-Day Attention Span Card
                 TimeOfDayCard(statsSummary = statsSummary)
 

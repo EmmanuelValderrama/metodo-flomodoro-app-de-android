@@ -75,14 +75,32 @@ class FlowCalculatorTest {
             ),
         )
 
-        val summary = FlowCalculator.computeStats(sessions, StatsPeriod.TODAY, nowMillis = now)
+        val summary = FlowCalculator.computeStats(
+            sessions,
+            StatsPeriod.TODAY,
+            dailyGoalMinutes = 90,
+            breakRatioDivisor = 5,
+            nowMillis = now,
+        )
         assertEquals(6300L, summary.totalFocusSeconds)
         assertEquals(2700L, summary.studyFocusSeconds)
         assertEquals(3600L, summary.workFocusSeconds)
         assertEquals(1140L, summary.totalBreakSeconds)
+        assertEquals(1260L, summary.totalEarnedBreakSeconds)
+        assertEquals(90, summary.breakAdherencePercent)
+        assertEquals(0, summary.skippedBreakSessions)
+        assertEquals(5, summary.breakRatioDivisor)
         assertEquals(3150L, summary.avgSessionFocusSeconds)
         assertEquals(3600L, summary.longestSessionSeconds)
         assertEquals(2, summary.sessionCount)
         assertEquals(1, summary.currentStreakDays)
+        assertEquals(100, summary.flow20PlusRatePercent)
+        assertEquals(100, summary.deepFlowRatePercent)
+        assertEquals(0, summary.struggleRatePercent)
+        assertEquals(50, summary.cleanSessionsPercent)
+        assertEquals("Estudio · Práctica (1)", summary.topDistractionTag)
+        assertEquals(1, summary.activeDaysLast30)
+        assertEquals(1, summary.goalMetDaysLast30)
+        assertEquals(3, summary.goalCompletionPercentLast30)
     }
 }

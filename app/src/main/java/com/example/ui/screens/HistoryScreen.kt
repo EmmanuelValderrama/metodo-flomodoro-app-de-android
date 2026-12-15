@@ -79,6 +79,8 @@ fun HistoryScreen(
     selectedFilter: HistoryFilter,
     searchQuery: String,
     breakRatioDivisor: Int,
+    customTags: List<String>,
+    isSignedIn: Boolean,
     onSelectFilter: (HistoryFilter) -> Unit,
     onSearchChange: (String) -> Unit,
     onAddManualSession: (
@@ -90,11 +92,11 @@ fun HistoryScreen(
         focusQuality: Int,
         notes: String,
     ) -> Unit,
-    onDeleteSession: (Long) -> Unit,
+    onDeleteSession: (FlowSession) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showAddSheet by remember { mutableStateOf(false) }
-    var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteSession by remember { mutableStateOf<FlowSession?>(null) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -114,7 +116,11 @@ fun HistoryScreen(
                     style = MaterialTheme.typography.headlineLarge,
                 )
                 Text(
-                    text = "${sessions.size} bloques registrados en almacenamiento local",
+                    text = if (isSignedIn) {
+                        "${sessions.size} bloques sincronizados en tu cuenta"
+                    } else {
+                        "${sessions.size} bloques guardados en este dispositivo"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -186,10 +192,10 @@ fun HistoryScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(sessions, key = { it.id }) { session ->
+                        items(sessions, key = { it.remoteId.ifEmpty { "${it.id}_${it.endedAtMillis}" } }) { session ->
                             SessionHistoryCard(
                                 session = session,
-                                onRequestDelete = { pendingDeleteId = session.id },
+                                onRequestDelete = { pendingDeleteSession = session },
                             )
                         }
                     }
@@ -220,6 +226,7 @@ fun HistoryScreen(
         ) {
             ManualSessionSheet(
                 breakRatioDivisor = breakRatioDivisor,
+                customTags = customTags,
                 onDismiss = { showAddSheet = false },
                 onSave = { title, cat, tag, focusMin, breakMin, quality, notes ->
                     onAddManualSession(title, cat, tag, focusMin, breakMin, quality, notes)
@@ -229,16 +236,16 @@ fun HistoryScreen(
         }
     }
 
-    pendingDeleteId?.let { idToDelete ->
+    pendingDeleteSession?.let { targetSession ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteId = null },
+            onDismissRequest = { pendingDeleteSession = null },
             title = { Text("Eliminar sesión") },
-            text = { Text("¿Deseas borrar este bloque de tus estadísticas locales?") },
+            text = { Text("¿Deseas borrar este bloque de tu historial y estadísticas?") },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteSession(idToDelete)
-                        pendingDeleteId = null
+                        onDeleteSession(targetSession)
+                        pendingDeleteSession = null
                     },
                     modifier = Modifier.testTag("confirm_delete_session"),
                 ) {
@@ -246,7 +253,7 @@ fun HistoryScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteId = null }) {
+                TextButton(onClick = { pendingDeleteSession = null }) {
                     Text("Cancelar")
                 }
             },
@@ -401,6 +408,7 @@ private fun MetricPill(
 @Composable
 private fun ManualSessionSheet(
     breakRatioDivisor: Int,
+    customTags: List<String>,
     onDismiss: () -> Unit,
     onSave: (
         taskTitle: String,
@@ -465,15 +473,18 @@ private fun ManualSessionSheet(
             modifier = Modifier.fillMaxWidth().testTag("manual_title_input"),
         )
 
+        val manualTagOptions = remember(category, customTags) {
+            (customTags + category.defaultTags).distinct()
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            category.defaultTags.forEach { tag ->
+            manualTagOptions.forEach { tag ->
                 FilterChip(
-                    selected = subTag == tag,
+                    selected = subTag.equals(tag, ignoreCase = true),
                     onClick = { subTag = tag },
                     label = { Text(tag) },
                 )

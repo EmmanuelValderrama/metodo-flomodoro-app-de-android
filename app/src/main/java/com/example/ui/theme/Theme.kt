@@ -8,29 +8,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val WarmDarkColorScheme = darkColorScheme(
-    primary = CrimsonPrimary,
-    onPrimary = Color.White,
-    primaryContainer = CrimsonContainer,
-    onPrimaryContainer = CrimsonTextOnContainer,
-    secondary = AmberSecondary,
-    onSecondary = Color(0xFF261400),
-    secondaryContainer = AmberContainer,
-    onSecondaryContainer = AmberTextOnContainer,
-    tertiary = WarmGoldTertiary,
-    onTertiary = Color(0xFF261B00),
-    tertiaryContainer = WarmGoldContainer,
-    onTertiaryContainer = WarmGoldText,
-    background = ObsidianBackground,
-    onBackground = WarmWhiteInk,
-    surface = CharcoalSurface,
-    onSurface = WarmWhiteInk,
-    surfaceVariant = WarmSurfaceElevated,
-    onSurfaceVariant = MutedWarmGrey,
-    outline = WarmBorderSubtle,
-    outlineVariant = WarmBorderSubtle.copy(alpha = 0.7f),
+private val FlowOceanColorScheme = darkColorScheme(
+    primary = BlueBell,
+    onPrimary = InkBlack,
+    primaryContainer = BlueBellContainer,
+    onPrimaryContainer = BlueBellOnContainer,
+    secondary = NeonIce,
+    onSecondary = InkBlack,
+    secondaryContainer = NeonIceContainer,
+    onSecondaryContainer = NeonIceOnContainer,
+    tertiary = BurgundyBright,
+    onTertiary = Color.White,
+    tertiaryContainer = BurgundyContainer,
+    onTertiaryContainer = BurgundyOnContainer,
+    background = InkBlack,
+    onBackground = PaleSkyBright,
+    surface = InkSurface,
+    onSurface = PaleSkyBright,
+    surfaceVariant = InkSurfaceElevated,
+    onSurfaceVariant = PaleSky,
+    outline = InkBorder,
+    outlineVariant = InkBorder.copy(alpha = 0.65f),
     error = SemanticRedError,
-    onError = Color(0xFF3A0404),
+    onError = Color(0xFF3B060D),
 )
 
 val FlowShapes = Shapes(
@@ -47,7 +47,7 @@ fun FlowmodoroTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = WarmDarkColorScheme,
+        colorScheme = FlowOceanColorScheme,
         typography = Typography,
         shapes = FlowShapes,
         content = content,

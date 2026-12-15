@@ -22,6 +22,8 @@ data class FlowPreferences(
     val selectedCategory: String = "STUDY",
     val selectedSubTag: String = "General",
     val customTags: List<String> = emptyList(),
+    val dismissedTags: Set<String> = emptySet(),
+    val skipSignIn: Boolean = false,
 )
 
 class FlowPreferencesRepository(private val context: Context) {
@@ -34,6 +36,8 @@ class FlowPreferencesRepository(private val context: Context) {
         val SELECTED_CATEGORY = stringPreferencesKey("selected_category")
         val SELECTED_SUB_TAG = stringPreferencesKey("selected_sub_tag")
         val CUSTOM_TAGS = stringSetPreferencesKey("custom_tags")
+        val DISMISSED_TAGS = stringSetPreferencesKey("dismissed_tags")
+        val SKIP_SIGN_IN = booleanPreferencesKey("skip_sign_in")
     }
 
     val preferences: Flow<FlowPreferences> = context.flowDataStore.data.map { prefs ->
@@ -44,7 +48,9 @@ class FlowPreferencesRepository(private val context: Context) {
             soundOnBreakEnd = prefs[Keys.SOUND_ON_BREAK_END] ?: true,
             selectedCategory = prefs[Keys.SELECTED_CATEGORY] ?: "STUDY",
             selectedSubTag = prefs[Keys.SELECTED_SUB_TAG] ?: "General",
-            customTags = (prefs[Keys.CUSTOM_TAGS] ?: emptySet()).sorted(),
+            customTags = (prefs[Keys.CUSTOM_TAGS] ?: emptySet()).sortedBy { it.lowercase() },
+            dismissedTags = prefs[Keys.DISMISSED_TAGS] ?: emptySet(),
+            skipSignIn = prefs[Keys.SKIP_SIGN_IN] ?: false,
         )
     }
 
@@ -80,8 +86,32 @@ class FlowPreferencesRepository(private val context: Context) {
         if (clean.isEmpty()) return
         context.flowDataStore.edit { prefs ->
             val current = prefs[Keys.CUSTOM_TAGS] ?: emptySet()
-            prefs[Keys.CUSTOM_TAGS] = current + clean
-            prefs[Keys.SELECTED_SUB_TAG] = clean
+            val existingMatch = current.firstOrNull { it.equals(clean, ignoreCase = true) }
+            val resolvedTag = existingMatch ?: clean
+            if (existingMatch == null) {
+                prefs[Keys.CUSTOM_TAGS] = current + resolvedTag
+            }
+            val dismissed = prefs[Keys.DISMISSED_TAGS] ?: emptySet()
+            prefs[Keys.DISMISSED_TAGS] = dismissed.filterNot { it.equals(resolvedTag, ignoreCase = true) }.toSet()
+            prefs[Keys.SELECTED_SUB_TAG] = resolvedTag
         }
+    }
+
+    suspend fun removeCustomTag(tag: String) {
+        val clean = tag.trim()
+        if (clean.isEmpty()) return
+        context.flowDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_TAGS] ?: emptySet()
+            prefs[Keys.CUSTOM_TAGS] = current.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+            val dismissed = prefs[Keys.DISMISSED_TAGS] ?: emptySet()
+            prefs[Keys.DISMISSED_TAGS] = dismissed + clean.lowercase()
+            if ((prefs[Keys.SELECTED_SUB_TAG] ?: "").equals(clean, ignoreCase = true)) {
+                prefs[Keys.SELECTED_SUB_TAG] = "General"
+            }
+        }
+    }
+
+    suspend fun setSkipSignIn(skip: Boolean) {
+        context.flowDataStore.edit { it[Keys.SKIP_SIGN_IN] = skip }
     }
 }

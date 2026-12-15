@@ -32,9 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -53,6 +56,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,15 +101,20 @@ import com.example.domain.FlowStageSnapshot
 import com.example.domain.FlowStatsSummary
 import com.example.ui.TimerPhase
 import com.example.ui.TimerUiState
-import com.example.ui.theme.AmberSecondary
-import com.example.ui.theme.CrimsonBright
-import com.example.ui.theme.CrimsonContainer
-import com.example.ui.theme.CrimsonPrimary
+import com.example.ui.theme.BlueBell
+import com.example.ui.theme.BlueBellBright
+import com.example.ui.theme.BlueBellContainer
+import com.example.ui.theme.BurgundyBright
+import com.example.ui.theme.BurgundyContainer
+import com.example.ui.theme.InkBlack
+import com.example.ui.theme.InkBorder
+import com.example.ui.theme.InkSurfaceElevated
+import com.example.ui.theme.NeonIce
+import com.example.ui.theme.NeonIceContainer
+import com.example.ui.theme.PaleSkyBright
 import com.example.ui.theme.StageCardBottom
 import com.example.ui.theme.StageCardMidGlow
 import com.example.ui.theme.StageCardTopGlow
-import com.example.ui.theme.WarmSageBright
-import com.example.ui.theme.WarmSagePill
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -113,10 +122,16 @@ fun TimerScreen(
     timerState: TimerUiState,
     statsSummary: FlowStatsSummary,
     preferences: FlowPreferences,
+    customTags: List<String>,
+    isSignedIn: Boolean,
+    userEmail: String?,
+    onConnectGoogle: () -> Unit,
+    onSignOut: () -> Unit,
     onTaskTitleChange: (String) -> Unit,
     onSelectCategory: (FlowCategory) -> Unit,
     onSelectSubTag: (String) -> Unit,
     onAddCustomTag: (String) -> Unit,
+    onRemoveCustomTag: (String) -> Unit,
     onSelectRatioDivisor: (Int) -> Unit,
     onStartFlow: () -> Unit,
     onPauseFlow: () -> Unit,
@@ -145,7 +160,7 @@ fun TimerScreen(
     }
 
     val isBreak = timerState.phase == TimerPhase.BREAK
-    val activeAccent = if (isBreak) AmberSecondary else CrimsonPrimary
+    val activeAccent = if (isBreak) NeonIce else BlueBell
 
     Column(
         modifier = modifier
@@ -180,7 +195,6 @@ fun TimerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        // TOP ATMOSPHERIC STAGE CARD (Inspired by reference screenshot in warm crimson/amber)
                         FlowStagesHeaderCard(
                             timerState = timerState,
                             stageSnapshot = stageSnapshot,
@@ -192,7 +206,6 @@ fun TimerScreen(
 
                         Spacer(modifier = Modifier.height(28.dp))
 
-                        // TAPPABLE TASK TITLE (Minimalist coral-red label above clock)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
@@ -211,7 +224,7 @@ fun TimerScreen(
                                 color = if (timerState.taskTitle.isBlank()) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
-                                    CrimsonBright
+                                    BlueBellBright
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -220,14 +233,13 @@ fun TimerScreen(
                             Icon(
                                 imageVector = Icons.Filled.Edit,
                                 contentDescription = "Editar tarea",
-                                tint = CrimsonBright.copy(alpha = 0.75f),
+                                tint = BlueBellBright.copy(alpha = 0.75f),
                                 modifier = Modifier.size(14.dp),
                             )
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        // GIANT CENTERED DIGITAL CLOCK
                         val mainTimeText = when (phase) {
                             TimerPhase.BREAK -> FlowCalculator.formatTimer(timerState.breakRemainingSeconds)
                             else -> FlowCalculator.formatTimer(timerState.elapsedFocusSeconds)
@@ -244,7 +256,6 @@ fun TimerScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // STATUS & EARNED BREAK PILLS BELOW CLOCK
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -259,7 +270,7 @@ fun TimerScreen(
 
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (isBreak) MaterialTheme.colorScheme.secondaryContainer else CrimsonContainer,
+                                color = if (isBreak) NeonIceContainer else BlueBellContainer,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -275,7 +286,7 @@ fun TimerScreen(
                                     Text(
                                         text = statusLabel,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (isBreak) AmberSecondary else CrimsonBright,
+                                        color = if (isBreak) NeonIce else BlueBellBright,
                                     )
                                 }
                             }
@@ -283,7 +294,7 @@ fun TimerScreen(
                             if (!isBreak && timerState.elapsedFocusSeconds > 0L) {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    color = NeonIceContainer.copy(alpha = 0.85f),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -292,14 +303,14 @@ fun TimerScreen(
                                         Icon(
                                             imageVector = Icons.Filled.Coffee,
                                             contentDescription = null,
-                                            tint = AmberSecondary,
+                                            tint = NeonIce,
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text(
                                             text = FlowCalculator.formatTimer(timerState.earnedBreakSeconds),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            color = NeonIce,
                                             modifier = Modifier.testTag("earned_break_preview"),
                                         )
                                     }
@@ -309,7 +320,6 @@ fun TimerScreen(
 
                         Spacer(modifier = Modifier.height(30.dp))
 
-                        // CENTERED CIRCULAR ACTION BUTTON CLUSTER
                         CircularTimerActionCluster(
                             timerState = timerState,
                             accentColor = activeAccent,
@@ -324,11 +334,10 @@ fun TimerScreen(
 
                         Spacer(modifier = Modifier.height(28.dp))
 
-                        // BOTTOM CATEGORY & TAG PILLS (Matching screenshot's pill grid)
                         if (!isBreak) {
                             CategoryAndTagPills(
                                 timerState = timerState,
-                                customTags = preferences.customTags,
+                                customTags = customTags,
                                 onSelectCategory = onSelectCategory,
                                 onSelectSubTag = onSelectSubTag,
                                 onOpenAddTag = { showCustomTagDialog = true },
@@ -367,7 +376,13 @@ fun TimerScreen(
 
     if (showCustomTagDialog) {
         CustomTagDialog(
+            savedCustomTags = customTags,
             onDismiss = { showCustomTagDialog = false },
+            onSelectExisting = { tag ->
+                onSelectSubTag(tag)
+                showCustomTagDialog = false
+            },
+            onRemoveTag = onRemoveCustomTag,
             onSave = { tag ->
                 onAddCustomTag(tag)
                 showCustomTagDialog = false
@@ -392,6 +407,16 @@ fun TimerScreen(
         ) {
             TimerSettingsSheet(
                 preferences = preferences,
+                isSignedIn = isSignedIn,
+                userEmail = userEmail,
+                onConnectGoogle = {
+                    showSettingsSheet = false
+                    onConnectGoogle()
+                },
+                onSignOut = {
+                    showSettingsSheet = false
+                    onSignOut()
+                },
                 onSelectRatio = onSelectRatioDivisor,
                 onUpdateDailyGoal = onUpdateDailyGoal,
                 onToggleHaptic = onToggleHaptic,
@@ -427,7 +452,7 @@ private fun FlowStagesHeaderCard(
 
     val cardBrush = Brush.verticalGradient(
         colors = listOf(
-            StageCardTopGlow.copy(alpha = if (isFlowing) glowPulse else 0.9f),
+            StageCardTopGlow.copy(alpha = if (isFlowing) glowPulse else 0.92f),
             StageCardMidGlow,
             StageCardBottom,
         ),
@@ -436,7 +461,7 @@ private fun FlowStagesHeaderCard(
     Surface(
         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -446,7 +471,6 @@ private fun FlowStagesHeaderCard(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top bar inside card: Stage title + badge + settings
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +484,7 @@ private fun FlowStagesHeaderCard(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (isBreak) AmberSecondary else CrimsonBright),
+                            .background(if (isBreak) NeonIce else BlueBellBright),
                     )
                     Text(
                         text = if (isBreak) "Descanso" else stageSnapshot.currentStage.title,
@@ -489,7 +513,8 @@ private fun FlowStagesHeaderCard(
                     if (streakDays > 0) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
+                            color = BurgundyContainer,
+                            border = BorderStroke(1.dp, BurgundyBright.copy(alpha = 0.5f)),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -498,7 +523,7 @@ private fun FlowStagesHeaderCard(
                                 Icon(
                                     imageVector = Icons.Filled.LocalFireDepartment,
                                     contentDescription = "Racha",
-                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tint = BurgundyBright,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
@@ -519,7 +544,7 @@ private fun FlowStagesHeaderCard(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Tune,
-                            contentDescription = "Ajustes",
+                            contentDescription = "Ajustes y cuenta",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -528,7 +553,6 @@ private fun FlowStagesHeaderCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 4-Step Horizontal Stage Stepper
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -555,7 +579,7 @@ private fun FlowStagesHeaderCard(
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(
-                                    if (isCompleted) CrimsonPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                    if (isCompleted) BlueBell else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                                 ),
                         )
                     }
@@ -564,7 +588,6 @@ private fun FlowStagesHeaderCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Timeline Gradient Progress Bar (0m -- 10m -- 20m -- 40m)
             val barProgress = if (isBreak) {
                 val total = timerState.breakTotalSeconds.coerceAtLeast(1L).toFloat()
                 (1f - (timerState.breakRemainingSeconds.toFloat() / total)).coerceIn(0f, 1f)
@@ -581,29 +604,26 @@ private fun FlowStagesHeaderCard(
                 val cy = size.height / 2f
                 val trackTop = cy - trackHeight / 2f
 
-                // Track background
                 drawRoundRect(
-                    color = Color(0xFF332322),
+                    color = InkSurfaceElevated,
                     topLeft = Offset(0f, trackTop),
                     size = Size(size.width, trackHeight),
                     cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f),
                 )
 
-                // Active gradient fill
                 val fillW = (size.width * barProgress).coerceAtLeast(6.dp.toPx())
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(CrimsonPrimary, AmberSecondary),
+                        colors = listOf(BlueBell, NeonIce),
                     ),
                     topLeft = Offset(0f, trackTop),
                     size = Size(fillW, trackHeight),
                     cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f),
                 )
 
-                // Glowing dot thumb
                 val dotX = (size.width * barProgress).coerceIn(5.dp.toPx(), size.width - 5.dp.toPx())
                 drawCircle(
-                    color = WarmWhiteGlow,
+                    color = PaleSkyBright,
                     radius = 5.dp.toPx(),
                     center = Offset(dotX, cy),
                 )
@@ -629,7 +649,6 @@ private fun FlowStagesHeaderCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Next Stage / Today Goal Pill Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -657,27 +676,27 @@ private fun FlowStagesHeaderCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = CrimsonContainer,
-                        border = BorderStroke(1.dp, CrimsonPrimary.copy(alpha = 0.45f)),
+                        color = BlueBellContainer,
+                        border = BorderStroke(1.dp, BlueBell.copy(alpha = 0.45f)),
                     ) {
                         Text(
                             text = stageSnapshot.nextStage.shortLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = CrimsonBright,
+                            color = BlueBellBright,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = WarmSagePill.copy(alpha = 0.4f),
-                        border = BorderStroke(1.dp, WarmSageBright.copy(alpha = 0.4f)),
+                        color = NeonIceContainer,
+                        border = BorderStroke(1.dp, NeonIce.copy(alpha = 0.45f)),
                     ) {
                         Text(
                             text = FlowCalculator.formatTimer(stageSnapshot.secondsToNextStage),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = WarmSageBright,
+                            color = NeonIce,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -685,15 +704,13 @@ private fun FlowStagesHeaderCard(
                     Text(
                         text = "★ Flujo Profundo activo · Hoy ${FlowCalculator.formatDurationHuman(todaySeconds)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = AmberSecondary,
+                        color = NeonIce,
                     )
                 }
             }
         }
     }
 }
-
-private val WarmWhiteGlow = Color(0xFFFFEDE6)
 
 @Composable
 private fun StageNode(
@@ -720,11 +737,11 @@ private fun StageNode(
                     val topLeft = Offset(pad, pad)
 
                     drawCircle(
-                        color = Color(0xFF3E1C19),
+                        color = BlueBellContainer,
                         radius = arcSize.width / 2f,
                     )
                     drawArc(
-                        color = Color(0xFF5D2D29),
+                        color = InkBorder,
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -733,7 +750,7 @@ private fun StageNode(
                         style = Stroke(width = stroke),
                     )
                     drawArc(
-                        brush = Brush.sweepGradient(listOf(CrimsonBright, AmberSecondary, CrimsonBright)),
+                        brush = Brush.sweepGradient(listOf(BlueBellBright, NeonIce, BlueBellBright)),
                         startAngle = -90f,
                         sweepAngle = (360f * progress).coerceAtLeast(10f),
                         useCenter = false,
@@ -746,12 +763,12 @@ private fun StageNode(
                     text = "$percent%",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = WarmWhiteGlow,
+                    color = PaleSkyBright,
                 )
             } else {
                 Surface(
                     shape = CircleShape,
-                    color = if (isCompleted) CrimsonPrimary else Color(0xFF281D1C),
+                    color = if (isCompleted) BlueBell else InkSurfaceElevated,
                     border = if (isCompleted) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.size(34.dp),
                 ) {
@@ -760,7 +777,7 @@ private fun StageNode(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = "${stage.title} completada",
-                                tint = Color.White,
+                                tint = InkBlack,
                                 modifier = Modifier.size(18.dp),
                             )
                         } else {
@@ -804,8 +821,8 @@ private fun CircularTimerActionCluster(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Surface(
                     shape = CircleShape,
-                    color = CrimsonContainer,
-                    border = BorderStroke(2.dp, CrimsonPrimary),
+                    color = BlueBellContainer,
+                    border = BorderStroke(2.dp, BlueBell),
                     modifier = Modifier
                         .size(80.dp)
                         .clip(CircleShape)
@@ -816,7 +833,7 @@ private fun CircularTimerActionCluster(
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = stringResource(R.string.timer_start_flow),
-                            tint = CrimsonBright,
+                            tint = BlueBellBright,
                             modifier = Modifier.size(38.dp),
                         )
                     }
@@ -836,7 +853,6 @@ private fun CircularTimerActionCluster(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(26.dp),
             ) {
-                // Pause / Resume side action
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
@@ -866,11 +882,10 @@ private fun CircularTimerActionCluster(
                     )
                 }
 
-                // Main STOP circular button (matches screenshot)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
-                        color = CrimsonContainer,
+                        color = BlueBellContainer,
                         border = BorderStroke(2.dp, accentColor),
                         modifier = Modifier
                             .size(80.dp)
@@ -882,7 +897,7 @@ private fun CircularTimerActionCluster(
                             Icon(
                                 imageVector = Icons.Filled.Stop,
                                 contentDescription = stringResource(R.string.timer_finish_flow),
-                                tint = CrimsonBright,
+                                tint = BlueBellBright,
                                 modifier = Modifier.size(34.dp),
                             )
                         }
@@ -896,12 +911,11 @@ private fun CircularTimerActionCluster(
                     )
                 }
 
-                // Log Distraction side action
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        color = BurgundyContainer,
+                        border = BorderStroke(1.dp, BurgundyBright.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .padding(top = 14.dp)
                             .size(52.dp)
@@ -913,7 +927,7 @@ private fun CircularTimerActionCluster(
                             Icon(
                                 imageVector = Icons.Filled.EditNote,
                                 contentDescription = stringResource(R.string.timer_add_distraction),
-                                tint = AmberSecondary,
+                                tint = BurgundyBright,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -946,8 +960,8 @@ private fun CircularTimerActionCluster(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        border = BorderStroke(2.dp, AmberSecondary),
+                        color = NeonIceContainer,
+                        border = BorderStroke(2.dp, NeonIce),
                         modifier = Modifier
                             .size(80.dp)
                             .clip(CircleShape)
@@ -958,7 +972,7 @@ private fun CircularTimerActionCluster(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = stringResource(R.string.timer_finish_break),
-                                tint = AmberSecondary,
+                                tint = NeonIce,
                                 modifier = Modifier.size(34.dp),
                             )
                         }
@@ -987,8 +1001,22 @@ private fun CategoryAndTagPills(
     onSelectSubTag: (String) -> Unit,
     onOpenAddTag: () -> Unit,
 ) {
-    val allTags = remember(timerState.category, customTags) {
-        (timerState.category.defaultTags + customTags).distinct().take(6)
+    val orderedTags = remember(timerState.category, customTags) {
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        // User-created custom tags stay prioritized and never truncated
+        customTags.forEach { tag ->
+            val clean = tag.trim()
+            if (clean.isNotEmpty() && !clean.equals("General", ignoreCase = true) && seen.add(clean.lowercase())) {
+                result.add(clean)
+            }
+        }
+        timerState.category.defaultTags.forEach { tag ->
+            if (!tag.equals("General", ignoreCase = true) && seen.add(tag.lowercase())) {
+                result.add(tag)
+            }
+        }
+        result
     }
 
     FlowRow(
@@ -998,16 +1026,14 @@ private fun CategoryAndTagPills(
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // General / All tag reset pill
         CategoryPillChip(
             label = "General",
             icon = Icons.Filled.AllInclusive,
-            selected = timerState.subTag == "General",
+            selected = timerState.subTag.equals("General", ignoreCase = true),
             onClick = { onSelectSubTag("General") },
             modifier = Modifier.testTag("subtag_chip_General"),
         )
 
-        // Work pill
         CategoryPillChip(
             label = FlowCategory.WORK.label,
             icon = Icons.Filled.Work,
@@ -1016,7 +1042,6 @@ private fun CategoryAndTagPills(
             modifier = Modifier.testTag("category_work_button"),
         )
 
-        // Study pill
         CategoryPillChip(
             label = FlowCategory.STUDY.label,
             icon = Icons.Filled.School,
@@ -1025,18 +1050,16 @@ private fun CategoryAndTagPills(
             modifier = Modifier.testTag("category_study_button"),
         )
 
-        // Extra sub-tags (excluding General which is already shown)
-        allTags.filter { it != "General" }.forEach { tag ->
+        orderedTags.forEach { tag ->
             CategoryPillChip(
                 label = tag,
                 icon = Icons.Filled.Tag,
-                selected = timerState.subTag == tag,
+                selected = timerState.subTag.equals(tag, ignoreCase = true),
                 onClick = { onSelectSubTag(tag) },
                 modifier = Modifier.testTag("subtag_chip_$tag"),
             )
         }
 
-        // "+" button matching screenshot
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
@@ -1069,10 +1092,10 @@ private fun CategoryPillChip(
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = if (selected) CrimsonContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.surface,
+        color = if (selected) BlueBellContainer.copy(alpha = 0.9f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) CrimsonPrimary else MaterialTheme.colorScheme.outline,
+            color = if (selected) BlueBell else MaterialTheme.colorScheme.outline,
         ),
         modifier = modifier
             .height(48.dp)
@@ -1087,14 +1110,14 @@ private fun CategoryPillChip(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) BlueBellBright else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(17.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) BlueBellBright else MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -1107,8 +1130,8 @@ private fun DistractionNotesCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        color = BurgundyContainer.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, BurgundyBright.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -1154,15 +1177,15 @@ private fun ReflectionPhaseCard(
         ) {
             Surface(
                 shape = CircleShape,
-                color = CrimsonContainer,
-                border = BorderStroke(1.5.dp, CrimsonPrimary),
+                color = BlueBellContainer,
+                border = BorderStroke(1.5.dp, BlueBell),
                 modifier = Modifier.size(56.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = null,
-                        tint = CrimsonBright,
+                        tint = BlueBellBright,
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -1184,8 +1207,8 @@ private fun ReflectionPhaseCard(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                border = BorderStroke(1.dp, AmberSecondary.copy(alpha = 0.45f)),
+                color = NeonIceContainer,
+                border = BorderStroke(1.dp, NeonIce.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -1202,13 +1225,13 @@ private fun ReflectionPhaseCard(
                         Text(
                             text = FlowCalculator.formatTimer(timerState.earnedBreakSeconds),
                             style = MaterialTheme.typography.headlineLarge,
-                            color = AmberSecondary,
+                            color = NeonIce,
                         )
                     }
                     Icon(
                         imageVector = Icons.Filled.Coffee,
                         contentDescription = null,
-                        tint = AmberSecondary,
+                        tint = NeonIce,
                         modifier = Modifier.size(32.dp),
                     )
                 }
@@ -1250,7 +1273,7 @@ private fun ReflectionPhaseCard(
                         Icon(
                             imageVector = if (filled) Icons.Filled.Star else Icons.Outlined.StarBorder,
                             contentDescription = "Calidad $rating de 5",
-                            tint = if (filled) AmberSecondary else MaterialTheme.colorScheme.outline,
+                            tint = if (filled) NeonIce else MaterialTheme.colorScheme.outline,
                             modifier = Modifier.size(32.dp),
                         )
                     }
@@ -1273,7 +1296,10 @@ private fun ReflectionPhaseCard(
             Button(
                 onClick = { onStartBreak(null) },
                 shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CrimsonPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BlueBell,
+                    contentColor = InkBlack,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
@@ -1281,7 +1307,10 @@ private fun ReflectionPhaseCard(
             ) {
                 Icon(imageVector = Icons.Filled.Coffee, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Guardar e iniciar descanso (${FlowCalculator.formatTimer(timerState.earnedBreakSeconds)})")
+                Text(
+                    text = "Guardar e iniciar descanso (${FlowCalculator.formatTimer(timerState.earnedBreakSeconds)})",
+                    fontWeight = FontWeight.Bold,
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -1347,9 +1376,13 @@ private fun TaskTitleDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomTagDialog(
+    savedCustomTags: List<String>,
     onDismiss: () -> Unit,
+    onSelectExisting: (String) -> Unit,
+    onRemoveTag: (String) -> Unit,
     onSave: (String) -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
@@ -1357,13 +1390,59 @@ private fun CustomTagDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nueva etiqueta") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.take(24) },
-                placeholder = { Text("Ej. Matemáticas, Backend, Inglés") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("custom_tag_input"),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(24) },
+                    placeholder = { Text("Ej. Matemáticas, Backend, Inglés") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("custom_tag_input"),
+                )
+                if (savedCustomTags.isNotEmpty()) {
+                    Text(
+                        text = "Tus etiquetas guardadas:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        savedCustomTags.forEach { saved ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = BlueBellContainer.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, BlueBell.copy(alpha = 0.5f)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    Text(
+                                        text = saved,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = BlueBellBright,
+                                        modifier = Modifier
+                                            .clickable { onSelectExisting(saved) }
+                                            .padding(end = 4.dp),
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveTag(saved) },
+                                        modifier = Modifier.size(24.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Quitar $saved",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(
@@ -1425,6 +1504,10 @@ private fun DistractionCaptureDialog(
 @Composable
 private fun TimerSettingsSheet(
     preferences: FlowPreferences,
+    isSignedIn: Boolean,
+    userEmail: String?,
+    onConnectGoogle: () -> Unit,
+    onSignOut: () -> Unit,
     onSelectRatio: (Int) -> Unit,
     onUpdateDailyGoal: (Int) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
@@ -1437,10 +1520,80 @@ private fun TimerSettingsSheet(
             .padding(horizontal = 24.dp, vertical = 8.dp),
     ) {
         Text(
-            text = "Ajustes de Flowmodoro",
+            text = "Ajustes y Cuenta",
             style = MaterialTheme.typography.headlineMedium,
         )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Account status card: Google connected OR local guest mode with optional Google connect
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = BlueBellContainer.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountCircle,
+                        contentDescription = null,
+                        tint = if (isSignedIn) NeonIce else BlueBellBright,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = if (isSignedIn) "Conectado con Google" else "Modo local (sin cuenta)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSignedIn) NeonIce else BlueBellBright,
+                        )
+                        Text(
+                            text = if (isSignedIn) {
+                                userEmail?.ifBlank { "Cuenta activa" } ?: "Cuenta activa"
+                            } else {
+                                "Guardado solo en este dispositivo"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (isSignedIn) {
+                    TextButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag("sign_out_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = BurgundyBright,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Salir", color = BurgundyBright)
+                    }
+                } else {
+                    TextButton(
+                        onClick = onConnectGoogle,
+                        modifier = Modifier.testTag("connect_google_button"),
+                    ) {
+                        Text("Conectar", color = NeonIce, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(modifier = Modifier.height(14.dp))
 
         Text(
             text = "Proporción de descanso (Trabajo ÷ Divisor)",
@@ -1459,8 +1612,8 @@ private fun TimerSettingsSheet(
                 val selected = preferences.breakRatioDivisor == div
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) CrimsonContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    border = if (selected) BorderStroke(1.5.dp, CrimsonPrimary) else null,
+                    color = if (selected) BlueBellContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (selected) BorderStroke(1.5.dp, BlueBell) else null,
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
@@ -1474,7 +1627,7 @@ private fun TimerSettingsSheet(
                             text = ratio,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (selected) CrimsonBright else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) BlueBellBright else MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = desc,

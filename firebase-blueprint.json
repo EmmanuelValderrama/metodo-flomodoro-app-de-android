@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "FlowSession": {
+      "title": "FlowSession",
+      "description": "A Flowmodoro focus and proportional break session logged by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this session."
+        },
+        "taskTitle": {
+          "type": "string",
+          "description": "Name of the task or subject focused on."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["STUDY", "WORK"],
+          "description": "Session category: STUDY or WORK."
+        },
+        "subTag": {
+          "type": "string",
+          "description": "Topic or activity sub-tag."
+        },
+        "startedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when focus began."
+        },
+        "endedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when focus ended."
+        },
+        "focusSeconds": {
+          "type": "integer",
+          "description": "Total focused seconds."
+        },
+        "earnedBreakSeconds": {
+          "type": "integer",
+          "description": "Calculated proportional break duration in seconds."
+        },
+        "actualBreakSeconds": {
+          "type": "integer",
+          "description": "Actual break duration taken in seconds."
+        },
+        "breakRatioDivisor": {
+          "type": "integer",
+          "description": "Proportional break divisor (e.g., 4, 5, or 6)."
+        },
+        "focusQuality": {
+          "type": "integer",
+          "description": "Self-rated focus depth from 1 to 5."
+        },
+        "distractionCount": {
+          "type": "integer",
+          "description": "Number of distractions logged during flow."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional session reflection or parked distraction notes."
+        },
+        "manualEntry": {
+          "type": "boolean",
+          "description": "Whether the session was added manually instead of via the live timer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation and update."
+        }
+      },
+      "required": [
+        "userId",
+        "taskTitle",
+        "category",
+        "subTag",
+        "startedAtMillis",
+        "endedAtMillis",
+        "focusSeconds",
+        "earnedBreakSeconds",
+        "actualBreakSeconds",
+        "breakRatioDivisor",
+        "focusQuality",
+        "distractionCount",
+        "notes",
+        "manualEntry",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/FlowSession"
+      },
+      "description": "User-scoped Flowmodoro study and work sessions."
+    }
+  }
+}

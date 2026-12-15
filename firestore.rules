@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all reads and writes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidFlowSession(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.taskTitle is string &&
+             data.taskTitle.size() >= 1 &&
+             data.taskTitle.size() <= 120 &&
+             data.category in ['STUDY', 'WORK'] &&
+             data.subTag is string &&
+             data.subTag.size() >= 1 &&
+             data.subTag.size() <= 40 &&
+             data.startedAtMillis is int &&
+             data.startedAtMillis >= 0 &&
+             data.endedAtMillis is int &&
+             data.endedAtMillis >= data.startedAtMillis &&
+             data.focusSeconds is int &&
+             data.focusSeconds >= 1 &&
+             data.focusSeconds <= 86400 &&
+             data.earnedBreakSeconds is int &&
+             data.earnedBreakSeconds >= 0 &&
+             data.earnedBreakSeconds <= 28800 &&
+             data.actualBreakSeconds is int &&
+             data.actualBreakSeconds >= 0 &&
+             data.actualBreakSeconds <= 28800 &&
+             data.breakRatioDivisor is int &&
+             data.breakRatioDivisor >= 3 &&
+             data.breakRatioDivisor <= 8 &&
+             data.focusQuality is int &&
+             data.focusQuality >= 1 &&
+             data.focusQuality <= 5 &&
+             data.distractionCount is int &&
+             data.distractionCount >= 0 &&
+             data.distractionCount <= 500 &&
+             data.notes is string &&
+             data.notes.size() <= 500 &&
+             data.manualEntry is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow get: if isOwner(userId) && isValidId(sessionId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'taskTitle', 'category', 'subTag',
+                         'startedAtMillis', 'endedAtMillis', 'focusSeconds',
+                         'earnedBreakSeconds', 'actualBreakSeconds', 'breakRatioDivisor',
+                         'focusQuality', 'distractionCount', 'notes', 'manualEntry',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'taskTitle', 'category', 'subTag',
+                         'startedAtMillis', 'endedAtMillis', 'focusSeconds',
+                         'earnedBreakSeconds', 'actualBreakSeconds', 'breakRatioDivisor',
+                         'focusQuality', 'distractionCount', 'notes', 'manualEntry',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFlowSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidFlowSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['actualBreakSeconds', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'focusQuality', 'taskTitle', 'updatedAt'])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
+  }
+}

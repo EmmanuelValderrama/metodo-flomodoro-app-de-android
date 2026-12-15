@@ -18,6 +18,9 @@ interface FlowSessionDao {
     @Update
     suspend fun updateSession(session: FlowSessionEntity)
 
+    @Query("UPDATE flow_sessions SET actualBreakSeconds = :actualBreakSeconds WHERE id = :sessionId")
+    suspend fun updateActualBreak(sessionId: Long, actualBreakSeconds: Long)
+
     @Query("DELETE FROM flow_sessions WHERE id = :sessionId")
     suspend fun deleteSessionById(sessionId: Long)
 

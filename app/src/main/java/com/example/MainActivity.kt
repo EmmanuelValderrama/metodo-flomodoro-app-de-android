@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -26,24 +27,31 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,14 +59,26 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.FlowDatabase
 import com.example.data.preferences.FlowPreferencesRepository
-import com.example.data.repository.FlowSessionRepository
+import com.example.data.remote.FirestoreFlowSessionRepository
 import com.example.ui.FlowmodoroViewModel
+import com.example.ui.UiState
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.MethodGuideScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.TimerScreen
+import com.example.ui.theme.BlueBellBright
+import com.example.ui.theme.BlueBellContainer
 import com.example.ui.theme.FlowmodoroTheme
+import com.example.ui.theme.InkBlack
 import com.example.util.BreakFeedbackPlayer
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 enum class FlowTab(
     val titleRes: Int,
@@ -78,34 +98,113 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             FlowmodoroTheme {
-                FlowmodoroApp()
+                AppNavigation()
             }
         }
     }
 }
 
 @Composable
-fun FlowmodoroApp() {
+fun AppNavigation() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefsRepo = remember(context) { FlowPreferencesRepository(context.applicationContext) }
+    val prefsOrNull by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = null)
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    val prefs = prefsOrNull
+
+    when {
+        user != null -> {
+            key(user.uid) {
+                FlowmodoroApp(
+                    currentUserId = user.uid,
+                    userEmail = user.email,
+                    prefsRepo = prefsRepo,
+                    onAuthChanged = { currentUser = Firebase.auth.currentUser },
+                )
+            }
+        }
+        prefs == null -> {
+            Box(modifier = Modifier.fillMaxSize().background(InkBlack))
+        }
+        prefs.skipSignIn -> {
+            key("local_mode") {
+                FlowmodoroApp(
+                    currentUserId = null,
+                    userEmail = null,
+                    prefsRepo = prefsRepo,
+                    onAuthChanged = { currentUser = Firebase.auth.currentUser },
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                onAuthSuccess = {
+                    scope.launch { prefsRepo.setSkipSignIn(false) }
+                    currentUser = Firebase.auth.currentUser
+                },
+                onSkipSignIn = {
+                    scope.launch { prefsRepo.setSkipSignIn(true) }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+fun FlowmodoroApp(
+    currentUserId: String?,
+    userEmail: String?,
+    prefsRepo: FlowPreferencesRepository,
+    onAuthChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val viewModel: FlowmodoroViewModel = viewModel(
+        key = currentUserId ?: "local_mode",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FlowDatabase.getInstance(app)
-                val sessionRepo = FlowSessionRepository(db.flowSessionDao())
-                val prefsRepo = FlowPreferencesRepository(app)
+                val firestoreRepo = if (currentUserId != null) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    FirestoreFlowSessionRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    null
+                }
+                val localDao = FlowDatabase.getInstance(app).flowSessionDao()
                 val feedbackPlayer = BreakFeedbackPlayer(app)
-                FlowmodoroViewModel(sessionRepo, prefsRepo, feedbackPlayer)
+                FlowmodoroViewModel(
+                    currentUserId = currentUserId,
+                    firestoreRepository = firestoreRepo,
+                    localDao = localDao,
+                    preferencesRepository = prefsRepo,
+                    feedbackPlayer = feedbackPlayer,
+                )
             }
         },
     )
 
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    val sessionsUiState by viewModel.sessionsUiState.collectAsStateWithLifecycle()
     val statsPeriod by viewModel.statsPeriod.collectAsStateWithLifecycle()
     val statsSummary by viewModel.statsSummary.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
     val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
     val filteredSessions by viewModel.filteredSessions.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val rememberedCustomTags by viewModel.rememberedCustomTags.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(FlowTab.TIMER) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -115,6 +214,13 @@ fun FlowmodoroApp() {
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(sessionsUiState) {
+        val err = sessionsUiState as? UiState.Error
+        if (err != null) {
+            snackbarHostState.showSnackbar(err.message)
         }
     }
 
@@ -148,6 +254,11 @@ fun FlowmodoroApp() {
                                     )
                                 },
                                 label = { Text(stringResource(tab.titleRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = BlueBellContainer,
+                                    selectedIconColor = BlueBellBright,
+                                    selectedTextColor = BlueBellBright,
+                                ),
                                 modifier = Modifier.testTag(tab.testTag),
                             )
                         }
@@ -177,6 +288,11 @@ fun FlowmodoroApp() {
                                     )
                                 },
                                 label = { Text(stringResource(tab.titleRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    indicatorColor = BlueBellContainer,
+                                    selectedIconColor = BlueBellBright,
+                                    selectedTextColor = BlueBellBright,
+                                ),
                                 modifier = Modifier.testTag(tab.testTag),
                             )
                         }
@@ -189,10 +305,38 @@ fun FlowmodoroApp() {
                             timerState = timerState,
                             statsSummary = statsSummary,
                             preferences = preferences,
+                            customTags = rememberedCustomTags,
+                            isSignedIn = currentUserId != null,
+                            userEmail = userEmail,
+                            onConnectGoogle = {
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        scope.launch {
+                                            prefsRepo.setSkipSignIn(false)
+                                            onAuthChanged()
+                                        }
+                                    },
+                                    onAuthError = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    scope = scope,
+                                )
+                            },
+                            onSignOut = {
+                                scope.launch { prefsRepo.setSkipSignIn(false) }
+                                signOutFromGoogle(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onSignOutComplete = onAuthChanged,
+                                )
+                            },
                             onTaskTitleChange = viewModel::updateTaskTitle,
                             onSelectCategory = viewModel::selectCategory,
                             onSelectSubTag = viewModel::selectSubTag,
                             onAddCustomTag = viewModel::addCustomTag,
+                            onRemoveCustomTag = viewModel::removeCustomTag,
                             onSelectRatioDivisor = viewModel::setBreakRatioDivisor,
                             onStartFlow = viewModel::startFlow,
                             onPauseFlow = viewModel::pauseFlow,
@@ -223,6 +367,8 @@ fun FlowmodoroApp() {
                             selectedFilter = historyFilter,
                             searchQuery = historySearch,
                             breakRatioDivisor = preferences.breakRatioDivisor,
+                            customTags = rememberedCustomTags,
+                            isSignedIn = currentUserId != null,
                             onSelectFilter = viewModel::setHistoryFilter,
                             onSearchChange = viewModel::setHistorySearch,
                             onAddManualSession = viewModel::addManualSession,
