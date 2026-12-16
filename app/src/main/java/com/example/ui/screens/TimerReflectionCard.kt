@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Coffee
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
@@ -29,7 +28,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,7 +55,6 @@ internal fun ReflectionPhaseCard(
     onNotesChange: (String) -> Unit,
     onStartBreak: (Long?) -> Unit,
     onSaveWithoutBreak: () -> Unit,
-    onDiscard: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(26.dp),
@@ -215,34 +212,16 @@ internal fun ReflectionPhaseCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            OutlinedButton(
+                onClick = onSaveWithoutBreak,
+                enabled = !timerState.isSavingSession,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_without_break_button"),
             ) {
-                TextButton(
-                    onClick = onDiscard,
-                    enabled = !timerState.isSavingSession,
-                    modifier = Modifier.testTag("discard_session_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Descartar", color = MaterialTheme.colorScheme.error)
-                }
-
-                OutlinedButton(
-                    onClick = onSaveWithoutBreak,
-                    enabled = !timerState.isSavingSession,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("save_without_break_button"),
-                ) {
-                    Text(stringResource(R.string.timer_skip_break))
-                }
+                Text(stringResource(R.string.timer_skip_break))
             }
         }
     }

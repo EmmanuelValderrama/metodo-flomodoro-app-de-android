@@ -189,6 +189,10 @@ class FlowmodoroViewModel(
         viewModelScope.launch { preferencesRepository.setSoundOnBreakEnd(enabled) }
     }
 
+    fun setTimerAnimation(animationId: String) {
+        viewModelScope.launch { preferencesRepository.setTimerAnimation(animationId) }
+    }
+
     fun startFlow() = timerController.startFlow()
     fun pauseFlow() = timerController.pauseFlow()
     fun resumeFlow() = timerController.resumeFlow()

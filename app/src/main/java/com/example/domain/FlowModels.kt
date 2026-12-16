@@ -50,6 +50,53 @@ enum class HistoryFilter(val label: String) {
     WORK("Trabajo"),
 }
 
+enum class FlowLoopAnimation(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+) {
+    ORBITAL("ORBITAL", "Órbita Astral", "Estudio · Ciencias"),
+    BREATHING_AURORA("BREATHING_AURORA", "Aura Respirar", "Calma · Descanso"),
+    LIQUID_WAVES("LIQUID_WAVES", "Marea de Luz", "Lectura · Redacción"),
+    STAR_RAIN("STAR_RAIN", "Lluvia Estelar", "Repaso · Noche"),
+    RADAR_SWEEP("RADAR_SWEEP", "Radar de Flujo", "Trabajo · Análisis"),
+    SACRED_LOTUS("SACRED_LOTUS", "Mandala Lotus", "Diseño · Creatividad"),
+    EQUALIZER_PULSE("EQUALIZER_PULSE", "Pulso Rítmico", "Código · Ingeniería"),
+    FIREFLIES("FIREFLIES", "Luciérnagas", "Idiomas · Memoria"),
+    DNA_HELIX("DNA_HELIX", "Hélice Dual", "Práctica · Lógica"),
+    PENDULUM_ARC("PENDULUM_ARC", "Reloj Cósmico", "Examen · Enfoque");
+
+    companion object {
+        const val AUTO_ID = "AUTO"
+
+        fun fromIdOrNull(id: String): FlowLoopAnimation? =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
+
+        fun resolve(
+            selectedId: String,
+            isBreak: Boolean,
+            category: FlowCategory,
+            subTag: String,
+        ): FlowLoopAnimation {
+            fromIdOrNull(selectedId)?.let { return it }
+            if (isBreak) return BREATHING_AURORA
+            val tag = subTag.lowercase()
+            return when {
+                "código" in tag || "codigo" in tag || "backend" in tag || "dev" in tag -> EQUALIZER_PULSE
+                "diseño" in tag || "diseno" in tag || "arte" in tag -> SACRED_LOTUS
+                "lectura" in tag || "redacción" in tag || "redaccion" in tag -> LIQUID_WAVES
+                "idioma" in tag || "inglés" in tag || "ingles" in tag -> FIREFLIES
+                "análisis" in tag || "analisis" in tag || "planif" in tag -> RADAR_SWEEP
+                "práctica" in tag || "practica" in tag || "mate" in tag -> DNA_HELIX
+                "examen" in tag -> PENDULUM_ARC
+                "repaso" in tag -> STAR_RAIN
+                category == FlowCategory.WORK -> RADAR_SWEEP
+                else -> ORBITAL
+            }
+        }
+    }
+}
+
 data class FlowSession(
     val id: Long = 0L,
     val remoteId: String = "",

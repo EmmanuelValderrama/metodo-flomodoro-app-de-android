@@ -26,14 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,16 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.preferences.FlowPreferences
 import com.example.domain.FlowCalculator
 import com.example.domain.FlowCategory
+import com.example.domain.FlowLoopAnimation
 import com.example.domain.FlowStatsSummary
 import com.example.service.BreakAlarmScheduler
 import com.example.service.TimerNotificationHelper
@@ -64,9 +60,7 @@ import com.example.ui.TimerPhase
 import com.example.ui.TimerUiState
 import com.example.ui.theme.BlueBell
 import com.example.ui.theme.BlueBellBright
-import com.example.ui.theme.BlueBellContainer
 import com.example.ui.theme.NeonIce
-import com.example.ui.theme.NeonIceContainer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +79,7 @@ fun TimerScreen(
     onAddCustomTag: (String) -> Unit,
     onRemoveCustomTag: (String) -> Unit,
     onSelectRatioDivisor: (Int) -> Unit,
+    onSelectTimerAnimation: (String) -> Unit,
     onStartFlow: () -> Unit,
     onPauseFlow: () -> Unit,
     onResumeFlow: () -> Unit,
@@ -94,7 +89,6 @@ fun TimerScreen(
     onUpdateReflectionNotes: (String) -> Unit,
     onStartBreak: (Long?) -> Unit,
     onSaveWithoutBreak: () -> Unit,
-    onDiscardSession: () -> Unit,
     onExtendBreak: () -> Unit,
     onFinishBreak: () -> Unit,
     onUpdateDailyGoal: (Int) -> Unit,
@@ -109,6 +103,7 @@ fun TimerScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var showCustomTagDialog by remember { mutableStateOf(false) }
+    var showAnimationSheet by remember { mutableStateOf(false) }
     var requestedNotificationOnce by rememberSaveable { mutableStateOf(false) }
     var hasNotificationPermission by remember {
         mutableStateOf(TimerNotificationHelper.hasNotificationPermission(context))
@@ -151,6 +146,20 @@ fun TimerScreen(
 
     val isBreak = timerState.phase == TimerPhase.BREAK
     val activeAccent = if (isBreak) NeonIce else BlueBell
+    val activeAnimation = remember(
+        preferences.timerAnimation,
+        isBreak,
+        timerState.category,
+        timerState.subTag,
+    ) {
+        FlowLoopAnimation.resolve(
+            selectedId = preferences.timerAnimation,
+            isBreak = isBreak,
+            category = timerState.category,
+            subTag = timerState.subTag,
+        )
+    }
+    val isAutoAnimationMode = preferences.timerAnimation.equals(FlowLoopAnimation.AUTO_ID, ignoreCase = true)
 
     Column(
         modifier = modifier
@@ -177,7 +186,6 @@ fun TimerScreen(
                             onNotesChange = onUpdateReflectionNotes,
                             onStartBreak = onStartBreak,
                             onSaveWithoutBreak = onSaveWithoutBreak,
-                            onDiscard = onDiscardSession,
                         )
                     }
                 } else {
@@ -194,7 +202,7 @@ fun TimerScreen(
                             onOpenSettings = { showSettingsSheet = true },
                         )
 
-                        Spacer(modifier = Modifier.height(28.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -228,87 +236,18 @@ fun TimerScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        val mainTimeText = when (phase) {
-                            TimerPhase.BREAK -> FlowCalculator.formatTimer(timerState.breakRemainingSeconds)
-                            else -> FlowCalculator.formatTimer(timerState.elapsedFocusSeconds)
-                        }
-                        Text(
-                            text = mainTimeText,
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = if (mainTimeText.length > 5) 50.sp else 64.sp,
-                            ),
-                            color = activeAccent,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.testTag("main_timer_display"),
-                        )
-
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val statusLabel = when (phase) {
-                                TimerPhase.IDLE -> "Listo para fluir"
-                                TimerPhase.FLOWING -> "Enfocando"
-                                TimerPhase.PAUSED -> "Pausado"
-                                TimerPhase.BREAK -> if (timerState.breakCompletedNotice) "¡Descanso listo!" else "Descansando"
-                                TimerPhase.REFLECTION -> ""
-                            }
+                        FocusTimerCircle(
+                            timerState = timerState,
+                            stageSnapshot = stageSnapshot,
+                            activeAnimation = activeAnimation,
+                            isAutoMode = isAutoAnimationMode,
+                            accentColor = activeAccent,
+                            onOpenAnimationPicker = { showAnimationSheet = true },
+                        )
 
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isBreak) NeonIceContainer else BlueBellContainer,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = if (isBreak) Icons.Filled.Coffee else Icons.Filled.LocalFireDepartment,
-                                        contentDescription = null,
-                                        tint = activeAccent,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isBreak) NeonIce else BlueBellBright,
-                                    )
-                                }
-                            }
-
-                            if (!isBreak && timerState.elapsedFocusSeconds > 0L) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = NeonIceContainer.copy(alpha = 0.85f),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Coffee,
-                                            contentDescription = null,
-                                            tint = NeonIce,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = FlowCalculator.formatTimer(timerState.earnedBreakSeconds),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = NeonIce,
-                                            modifier = Modifier.testTag("earned_break_preview"),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(30.dp))
+                        Spacer(modifier = Modifier.height(22.dp))
 
                         CircularTimerActionCluster(
                             timerState = timerState,
@@ -322,7 +261,7 @@ fun TimerScreen(
                             onFinishBreak = onFinishBreak,
                         )
 
-                        Spacer(modifier = Modifier.height(28.dp))
+                        Spacer(modifier = Modifier.height(24.dp))
 
                         if (!isBreak) {
                             CategoryAndTagPills(
@@ -388,6 +327,20 @@ fun TimerScreen(
                 showDistractionDialog = false
             },
         )
+    }
+
+    if (showAnimationSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAnimationSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            AnimationPickerSheet(
+                selectedAnimationId = preferences.timerAnimation,
+                resolvedAnimation = activeAnimation,
+                onSelectAnimation = onSelectTimerAnimation,
+                onClose = { showAnimationSheet = false },
+            )
+        }
     }
 
     if (showSettingsSheet) {
