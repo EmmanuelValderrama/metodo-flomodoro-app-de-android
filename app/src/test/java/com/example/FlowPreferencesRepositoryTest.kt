@@ -138,4 +138,28 @@ class FlowPreferencesRepositoryTest {
             ),
         )
     }
+
+    @Test
+    fun `location memory persists custom locations lastLocation and removals`() = withRepo("locations.preferences_pb") { repo ->
+        assertEquals("", repo.preferences.first().lastLocation)
+        assertTrue(repo.preferences.first().savedLocations.isEmpty())
+
+        repo.addSavedLocation("  Coworking Norte  ")
+        repo.addSavedLocation("coworking norte")
+
+        val afterAdd = repo.preferences.first()
+        assertEquals(listOf("Coworking Norte"), afterAdd.savedLocations)
+        assertEquals("Coworking Norte", afterAdd.lastLocation)
+
+        repo.setLastLocation("Biblioteca")
+        val afterPreset = repo.preferences.first()
+        assertEquals("Biblioteca", afterPreset.lastLocation)
+        // Preset locations don't duplicate into custom savedLocations
+        assertEquals(listOf("Coworking Norte"), afterPreset.savedLocations)
+
+        repo.removeSavedLocation("Coworking Norte")
+        val afterRemove = repo.preferences.first()
+        assertTrue(afterRemove.savedLocations.isEmpty())
+        assertTrue(afterRemove.dismissedLocations.contains("coworking norte"))
+    }
 }

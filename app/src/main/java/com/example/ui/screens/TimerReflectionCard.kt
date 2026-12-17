@@ -51,8 +51,13 @@ import com.example.ui.theme.NeonIceContainer
 @Composable
 internal fun ReflectionPhaseCard(
     timerState: TimerUiState,
+    rememberedLocations: List<String>,
+    lastSavedLocation: String,
     onQualityChange: (Int) -> Unit,
     onNotesChange: (String) -> Unit,
+    onLocationChange: (String) -> Unit,
+    onAddCustomLocation: (String) -> Unit,
+    onRemoveCustomLocation: (String) -> Unit,
     onStartBreak: (Long?) -> Unit,
     onSaveWithoutBreak: () -> Unit,
 ) {
@@ -141,6 +146,17 @@ internal fun ReflectionPhaseCard(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            ReflectionLocationSelector(
+                selectedLocation = timerState.reflectionLocation,
+                rememberedLocations = rememberedLocations,
+                lastSavedLocation = lastSavedLocation,
+                onSelectLocation = onLocationChange,
+                onAddCustomLocation = onAddCustomLocation,
+                onRemoveCustomLocation = onRemoveCustomLocation,
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

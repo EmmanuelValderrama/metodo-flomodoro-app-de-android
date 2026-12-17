@@ -21,6 +21,7 @@ function validSessionPayload(uid, overrides = {}) {
     taskTitle: "Estudiar Arquitectura",
     category: "STUDY",
     subTag: "Lectura",
+    location: "Biblioteca",
     startedAtMillis: now - 1500000,
     endedAtMillis: now,
     focusSeconds: 1500,

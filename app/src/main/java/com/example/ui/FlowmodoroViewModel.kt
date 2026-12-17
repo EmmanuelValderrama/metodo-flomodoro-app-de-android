@@ -9,6 +9,7 @@ import com.example.data.preferences.TimerStateStorage
 import com.example.data.repository.SessionRepository
 import com.example.domain.FlowCalculator
 import com.example.domain.FlowCategory
+import com.example.domain.FlowLocations
 import com.example.domain.FlowSession
 import com.example.domain.FlowStatsSummary
 import com.example.domain.HistoryFilter
@@ -105,6 +106,37 @@ class FlowmodoroViewModel(
         initialValue = emptyList(),
     )
 
+    val rememberedLocations: StateFlow<List<String>> = combine(
+        preferences,
+        sessionsListFlow,
+    ) { prefs, sessions ->
+        val dismissedLower = prefs.dismissedLocations.map { it.lowercase() }.toSet()
+        val combined = LinkedHashMap<String, String>()
+        FlowLocations.DEFAULT_LOCATIONS.forEach { preset ->
+            if (!dismissedLower.contains(preset.lowercase())) {
+                combined.putIfAbsent(preset.lowercase(), preset)
+            }
+        }
+        prefs.savedLocations.forEach { loc ->
+            val clean = loc.trim()
+            if (clean.isNotEmpty()) {
+                combined.putIfAbsent(clean.lowercase(), clean)
+            }
+        }
+        sessions.forEach { session ->
+            val clean = session.location.trim()
+            val lower = clean.lowercase()
+            if (clean.isNotEmpty() && !dismissedLower.contains(lower)) {
+                combined.putIfAbsent(lower, clean)
+            }
+        }
+        combined.values.toList()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = FlowLocations.DEFAULT_LOCATIONS,
+    )
+
     val statsSummary: StateFlow<FlowStatsSummary> = combine(
         sessionsListFlow,
         _statsPeriod,
@@ -142,6 +174,7 @@ class FlowmodoroViewModel(
             byCat.filter {
                 it.taskTitle.lowercase().contains(q) ||
                     it.subTag.lowercase().contains(q) ||
+                    it.location.lowercase().contains(q) ||
                     it.notes.lowercase().contains(q)
             }
         }
@@ -200,6 +233,9 @@ class FlowmodoroViewModel(
     fun finishFlowToReflection() = timerController.finishFlowToReflection()
     fun updateReflectionQuality(quality: Int) = timerController.updateReflectionQuality(quality)
     fun updateReflectionNotes(notes: String) = timerController.updateReflectionNotes(notes)
+    fun updateReflectionLocation(location: String) = timerController.updateReflectionLocation(location)
+    fun addCustomLocation(location: String) = timerController.addCustomLocation(location)
+    fun removeCustomLocation(location: String) = timerController.removeCustomLocation(location)
     fun discardCurrentSession() = timerController.discardCurrentSession()
     fun saveAndStartBreak(overrideBreakSeconds: Long? = null) = timerController.saveAndStartBreak(overrideBreakSeconds)
     fun saveWithoutBreak() = timerController.saveWithoutBreak()
@@ -226,16 +262,19 @@ class FlowmodoroViewModel(
         breakMinutes: Int,
         focusQuality: Int,
         notes: String,
+        location: String = "",
     ) {
         val safeFocusSecs = focusMinutes.coerceIn(1, 480) * 60L
         val safeBreakSecs = breakMinutes.coerceIn(0, 120) * 60L
         val divisor = timerState.value.breakRatioDivisor
         val now = timeSource.currentTimeMillis()
+        val cleanLocation = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
         val session = FlowSession(
             remoteId = UUID.randomUUID().toString(),
             taskTitle = taskTitle.trim().ifEmpty { "${category.label} · $subTag" },
             category = category,
             subTag = subTag.ifBlank { "General" },
+            location = cleanLocation,
             startedAtMillis = now - safeFocusSecs * 1000L,
             endedAtMillis = now,
             focusSeconds = safeFocusSecs,
@@ -249,6 +288,9 @@ class FlowmodoroViewModel(
         )
         viewModelScope.launch {
             sessionRepository.saveSession(session)
+            if (cleanLocation.isNotEmpty()) {
+                preferencesRepository.setLastLocation(cleanLocation)
+            }
             timerController.showMessage("Sesión manual guardada")
             sessionRepository.syncPending()
         }

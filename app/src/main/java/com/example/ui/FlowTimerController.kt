@@ -8,6 +8,7 @@ import com.example.data.repository.SessionRepository
 import com.example.domain.FlowCalculator
 import com.example.domain.FlowCategory
 import com.example.domain.FlowConstants
+import com.example.domain.FlowLocations
 import com.example.domain.FlowSession
 import com.example.service.TimerCalculations
 import com.example.service.TimerPlatformBridge
@@ -241,6 +242,7 @@ internal class FlowTimerController(
                 distractionCount = 0,
                 reflectionQuality = 4,
                 reflectionNotes = "",
+                reflectionLocation = preferencesFlow.value.lastLocation,
                 savedRemoteSessionId = null,
                 savedLocalSessionId = null,
                 breakCompletedNotice = false,
@@ -348,6 +350,7 @@ internal class FlowTimerController(
             }
         }.trim()
         val suggestLongBreak = newContinuous >= FlowConstants.LONG_BREAK_SUGGESTION_STREAK_SECONDS
+        val defaultLocation = current.reflectionLocation.ifBlank { preferencesFlow.value.lastLocation }
 
         _timerState.update {
             it.copy(
@@ -355,6 +358,7 @@ internal class FlowTimerController(
                 elapsedFocusSeconds = focusSeconds,
                 earnedBreakSeconds = earnedBreak,
                 reflectionNotes = combinedNotes,
+                reflectionLocation = defaultLocation,
                 continuousFlowStreakSeconds = newContinuous,
                 suggestLongBreak = suggestLongBreak,
                 sessionEndedWallMillis = nowWall,
@@ -366,6 +370,7 @@ internal class FlowTimerController(
                     phase = TimerPhase.REFLECTION,
                     accumulatedFocusMillis = focusMillis,
                     reflectionNotes = combinedNotes,
+                    reflectionLocation = defaultLocation,
                     continuousFlowStreakSeconds = newContinuous,
                     suggestLongBreak = suggestLongBreak,
                     sessionEndedWallMillis = nowWall,
@@ -392,6 +397,51 @@ internal class FlowTimerController(
         scope.launch {
             snapshotCoordinator.persist {
                 it.copy(reflectionNotes = safe, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+        }
+    }
+
+    fun updateReflectionLocation(location: String) {
+        val safe = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
+        _timerState.update { it.copy(reflectionLocation = safe) }
+        scope.launch {
+            snapshotCoordinator.persist {
+                it.copy(reflectionLocation = safe, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+            if (safe.isNotEmpty()) {
+                preferencesRepository.setLastLocation(safe)
+            }
+        }
+    }
+
+    fun addCustomLocation(location: String) {
+        val clean = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
+        if (clean.isEmpty()) return
+        _timerState.update { it.copy(reflectionLocation = clean) }
+        scope.launch {
+            preferencesRepository.addSavedLocation(clean)
+            snapshotCoordinator.persist {
+                it.copy(reflectionLocation = clean, lastUpdatedEpoch = timeSource.currentTimeMillis())
+            }
+        }
+    }
+
+    fun removeCustomLocation(location: String) {
+        val clean = location.trim()
+        if (clean.isEmpty()) return
+        _timerState.update { state ->
+            if (state.reflectionLocation.equals(clean, ignoreCase = true)) {
+                state.copy(reflectionLocation = "")
+            } else {
+                state
+            }
+        }
+        scope.launch {
+            preferencesRepository.removeSavedLocation(clean)
+            if (snapshotCoordinator.currentPersisted.reflectionLocation.equals(clean, ignoreCase = true)) {
+                snapshotCoordinator.persist {
+                    it.copy(reflectionLocation = "", lastUpdatedEpoch = timeSource.currentTimeMillis())
+                }
             }
         }
     }
@@ -605,12 +655,14 @@ internal class FlowTimerController(
         actualBreakSeconds: Long,
     ): Result<Pair<String?, Long?>> {
         val title = state.taskTitle.trim().ifEmpty { "${state.category.label} · ${state.subTag}" }
+        val cleanLocation = state.reflectionLocation.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
         val deterministicRemoteId = UUID.randomUUID().toString()
         val session = FlowSession(
             remoteId = deterministicRemoteId,
             taskTitle = title,
             category = state.category,
             subTag = state.subTag,
+            location = cleanLocation,
             startedAtMillis = state.sessionStartedWallMillis,
             endedAtMillis = state.sessionEndedWallMillis,
             focusSeconds = state.elapsedFocusSeconds,
@@ -624,6 +676,9 @@ internal class FlowTimerController(
         )
         return runCatching {
             val localId = sessionRepository.saveSession(session)
+            if (cleanLocation.isNotEmpty()) {
+                preferencesRepository.setLastLocation(cleanLocation)
+            }
             deterministicRemoteId to localId
         }
     }

@@ -80,6 +80,8 @@ fun HistoryScreen(
     searchQuery: String,
     breakRatioDivisor: Int,
     customTags: List<String>,
+    rememberedLocations: List<String>,
+    lastLocation: String,
     isSignedIn: Boolean,
     onSelectFilter: (HistoryFilter) -> Unit,
     onSearchChange: (String) -> Unit,
@@ -91,6 +93,7 @@ fun HistoryScreen(
         breakMinutes: Int,
         focusQuality: Int,
         notes: String,
+        location: String,
     ) -> Unit,
     onDeleteSession: (FlowSession) -> Unit,
     modifier: Modifier = Modifier,
@@ -227,9 +230,11 @@ fun HistoryScreen(
             ManualSessionSheet(
                 breakRatioDivisor = breakRatioDivisor,
                 customTags = customTags,
+                rememberedLocations = rememberedLocations,
+                lastLocation = lastLocation,
                 onDismiss = { showAddSheet = false },
-                onSave = { title, cat, tag, focusMin, breakMin, quality, notes ->
-                    onAddManualSession(title, cat, tag, focusMin, breakMin, quality, notes)
+                onSave = { title, cat, tag, focusMin, breakMin, quality, notes, location ->
+                    onAddManualSession(title, cat, tag, focusMin, breakMin, quality, notes, location)
                     showAddSheet = false
                 },
             )
@@ -366,6 +371,13 @@ private fun SessionHistoryCard(
                         content = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (session.location.isNotBlank()) {
+                    MetricPill(
+                        text = session.location,
+                        container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        content = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
             }
 
             if (session.notes.isNotBlank()) {
@@ -409,6 +421,8 @@ private fun MetricPill(
 private fun ManualSessionSheet(
     breakRatioDivisor: Int,
     customTags: List<String>,
+    rememberedLocations: List<String>,
+    lastLocation: String,
     onDismiss: () -> Unit,
     onSave: (
         taskTitle: String,
@@ -418,6 +432,7 @@ private fun ManualSessionSheet(
         breakMinutes: Int,
         focusQuality: Int,
         notes: String,
+        location: String,
     ) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
@@ -427,6 +442,7 @@ private fun ManualSessionSheet(
     var breakMinutesText by remember { mutableStateOf("8") }
     var quality by remember { mutableIntStateOf(4) }
     var notes by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf(lastLocation) }
 
     Column(
         modifier = Modifier
@@ -541,6 +557,21 @@ private fun ManualSessionSheet(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rememberedLocations.forEach { place ->
+                FilterChip(
+                    selected = location.equals(place, ignoreCase = true),
+                    onClick = { location = if (location.equals(place, ignoreCase = true)) "" else place },
+                    label = { Text(place) },
+                )
+            }
+        }
+
         OutlinedTextField(
             value = notes,
             onValueChange = { notes = it.take(250) },
@@ -562,7 +593,7 @@ private fun ManualSessionSheet(
                 onClick = {
                     val focusMins = (focusMinutesText.toIntOrNull() ?: 25).coerceIn(1, 480)
                     val breakMins = (breakMinutesText.toIntOrNull() ?: 0).coerceIn(0, 120)
-                    onSave(title, category, subTag, focusMins, breakMins, quality, notes)
+                    onSave(title, category, subTag, focusMins, breakMins, quality, notes, location)
                 },
                 modifier = Modifier.testTag("save_manual_session_button"),
             ) {

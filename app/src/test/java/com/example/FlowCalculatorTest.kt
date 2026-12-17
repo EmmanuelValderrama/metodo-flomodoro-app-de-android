@@ -103,4 +103,58 @@ class FlowCalculatorTest {
         assertEquals(1, summary.goalMetDaysLast30)
         assertEquals(3, summary.goalCompletionPercentLast30)
     }
+
+    @Test
+    fun `computeStats ranks best location and computes trend hourly and share insights`() {
+        val now = 1_700_000_000_000L
+        val sessions = listOf(
+            FlowSession(
+                id = 1L,
+                taskTitle = "Algoritmos",
+                category = FlowCategory.STUDY,
+                subTag = "Práctica",
+                location = "Biblioteca",
+                startedAtMillis = now - 3_600_000L,
+                endedAtMillis = now - 900_000L,
+                focusSeconds = 2700L,
+                earnedBreakSeconds = 540L,
+                actualBreakSeconds = 540L,
+                breakRatioDivisor = 5,
+                focusQuality = 5,
+                distractionCount = 0,
+                notes = "",
+            ),
+            FlowSession(
+                id = 2L,
+                taskTitle = "Correos y tareas",
+                category = FlowCategory.WORK,
+                subTag = "General",
+                location = "Cafetería",
+                startedAtMillis = now - 7_200_000L,
+                endedAtMillis = now - 6_300_000L,
+                focusSeconds = 900L,
+                earnedBreakSeconds = 180L,
+                actualBreakSeconds = 180L,
+                breakRatioDivisor = 5,
+                focusQuality = 2,
+                distractionCount = 3,
+                notes = "",
+            ),
+        )
+
+        val summary = FlowCalculator.computeStats(
+            allSessions = sessions,
+            period = StatsPeriod.ALL,
+            nowMillis = now,
+        )
+
+        assertEquals(2, summary.locationInsights.size)
+        assertEquals("Biblioteca", summary.locationInsights.first().location)
+        assertEquals(100, summary.locationInsights.first().flow20PlusPercent)
+        assertEquals(true, summary.bestLocationLabel?.startsWith("Biblioteca"))
+        assertEquals(2, summary.sessionTrend.size)
+        assertEquals(6, summary.hourlyRhythm.size)
+        assertEquals(2, summary.locationShareSlices.size)
+        assertEquals(75, summary.locationShareSlices.first { it.label == "Biblioteca" }.percent)
+    }
 }

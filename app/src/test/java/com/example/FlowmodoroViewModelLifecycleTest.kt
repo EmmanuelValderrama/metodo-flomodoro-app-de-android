@@ -94,6 +94,7 @@ class FlowmodoroViewModelLifecycleTest {
 
         vm.updateReflectionQuality(5)
         vm.updateReflectionNotes("Sin bloqueos técnicos")
+        vm.addCustomLocation("Sala Silenciosa")
         runCurrent()
 
         // REFLECTION -> BREAK
@@ -105,6 +106,7 @@ class FlowmodoroViewModelLifecycleTest {
         assertEquals(1, dao.snapshotList().size)
         assertEquals(5, dao.snapshotList().single().focusQuality)
         assertEquals(1, dao.snapshotList().single().distractionCount)
+        assertEquals("Sala Silenciosa", dao.snapshotList().single().location)
 
         // Advance 2m into the 3m break, then finish early -> BREAK -> IDLE
         clock.advanceBy(120_000L)
@@ -259,5 +261,42 @@ class FlowmodoroViewModelLifecycleTest {
         assertEquals(TimerPhase.IDLE, vm.timerState.value.phase)
         assertEquals("Sesión guardada", vm.timerState.value.snackbarMessage)
         assertEquals(1, dao.snapshotList().size)
+    }
+
+    @Test
+    fun `saved reflection location is remembered and prefilled on subsequent sessions`() = runTest(testDispatcher) {
+        val clock = FakeTimeSource(elapsedMs = 1_000L, wallMs = 1_700_000_000_000L)
+        val dao = FakeFlowSessionDao()
+        val prefs = FakeFlowPreferencesStorage()
+        val vm = FlowmodoroViewModel(
+            sessionRepository = LocalSessionRepository(dao),
+            preferencesRepository = prefs,
+            timerStateStore = FakeTimerStateStorage(),
+            timerBridge = FakeTimerPlatformBridge(),
+            feedbackPlayer = FakeBreakFeedbackNotifier(),
+            timeSource = clock,
+            computationDispatcher = testDispatcher,
+        )
+        runCurrent()
+
+        vm.startFlow()
+        runCurrent()
+        clock.advanceBy(180_000L)
+        vm.finishFlowToReflection()
+        runCurrent()
+        assertEquals("", vm.timerState.value.reflectionLocation)
+
+        vm.addCustomLocation("Sala Norte")
+        vm.saveWithoutBreak()
+        runCurrent()
+        assertEquals("Sala Norte", dao.snapshotList().single().location)
+
+        // Start a second session and verify "Sala Norte" is automatically pre-filled on reflection
+        vm.startFlow()
+        runCurrent()
+        clock.advanceBy(180_000L)
+        vm.finishFlowToReflection()
+        runCurrent()
+        assertEquals("Sala Norte", vm.timerState.value.reflectionLocation)
     }
 }

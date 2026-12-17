@@ -153,7 +153,11 @@ fun StatsScreen(
                 }
 
                 StudyVsWorkCard(statsSummary = statsSummary)
+                LocationPerformanceChartCard(statsSummary = statsSummary)
+                CategoryAndLocationDonutCard(statsSummary = statsSummary)
                 WeeklyFlowChartCard(dailySeries = statsSummary.dailySeries)
+                QualityTrendChartCard(statsSummary = statsSummary)
+                HourlyFocusQualityChartCard(statsSummary = statsSummary)
                 StageDistributionCard(statsSummary = statsSummary)
                 BreakDisciplineAndDistractionsCard(statsSummary = statsSummary)
                 FatigueCurveCard(statsSummary = statsSummary)

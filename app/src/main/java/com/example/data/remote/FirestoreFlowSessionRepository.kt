@@ -8,6 +8,7 @@ import com.example.data.local.FlowSessionEntity
 import com.example.data.local.SyncStatus
 import com.example.domain.FlowCategory
 import com.example.domain.FlowConstants
+import com.example.domain.FlowLocations
 import com.example.domain.FlowSession
 import com.example.domain.toDomain
 import com.example.domain.toEntity
@@ -59,6 +60,7 @@ data class FirestoreFlowSession(
     val taskTitle: String = "",
     val category: String = "STUDY",
     val subTag: String = "General",
+    val location: String = "",
     val startedAtMillis: Long = 0L,
     val endedAtMillis: Long = 0L,
     val focusSeconds: Long = 0L,
@@ -78,6 +80,7 @@ data class FirestoreFlowSession(
         taskTitle = taskTitle.ifBlank { "${FlowCategory.fromRaw(category).label} · $subTag" },
         category = FlowCategory.fromRaw(category),
         subTag = subTag.ifBlank { "General" },
+        location = location.trim(),
         startedAtMillis = startedAtMillis,
         endedAtMillis = endedAtMillis,
         focusSeconds = focusSeconds.coerceAtLeast(1L),
@@ -382,6 +385,7 @@ class FirestoreFlowSessionRepository(
     private fun buildCreatePayload(uid: String, session: FlowSession): Map<String, Any> {
         val safeTitle = session.taskTitle.trim().ifEmpty { "${session.category.label} · ${session.subTag}" }.take(120)
         val safeSubTag = session.subTag.trim().ifEmpty { "General" }.take(40)
+        val safeLocation = session.location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
         val safeStart = session.startedAtMillis.coerceAtLeast(0L)
         val safeEnd = session.endedAtMillis.coerceAtLeast(safeStart)
         val safeFocus = session.focusSeconds.coerceIn(1L, 86400L)
@@ -400,6 +404,7 @@ class FirestoreFlowSessionRepository(
             "taskTitle" to safeTitle,
             "category" to session.category.raw,
             "subTag" to safeSubTag,
+            "location" to safeLocation,
             "startedAtMillis" to safeStart,
             "endedAtMillis" to safeEnd,
             "focusSeconds" to safeFocus,

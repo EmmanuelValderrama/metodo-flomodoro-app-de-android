@@ -33,6 +33,7 @@ data class TimerUiState(
     val distractionCount: Int = 0,
     val reflectionQuality: Int = 4,
     val reflectionNotes: String = "",
+    val reflectionLocation: String = "",
     val continuousFlowStreakSeconds: Long = 0L,
     val suggestLongBreak: Boolean = false,
     val savedRemoteSessionId: String? = null,

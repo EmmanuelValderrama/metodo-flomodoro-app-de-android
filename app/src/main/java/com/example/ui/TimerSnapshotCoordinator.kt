@@ -73,6 +73,7 @@ internal class TimerSnapshotCoordinator(
             distractionCount = persisted.distractionCount,
             reflectionQuality = persisted.reflectionQuality,
             reflectionNotes = persisted.reflectionNotes,
+            reflectionLocation = persisted.reflectionLocation,
             continuousFlowStreakSeconds = persisted.continuousFlowStreakSeconds,
             suggestLongBreak = persisted.suggestLongBreak,
             savedRemoteSessionId = persisted.savedRemoteSessionId,

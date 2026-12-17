@@ -69,6 +69,7 @@ fun TimerScreen(
     statsSummary: FlowStatsSummary,
     preferences: FlowPreferences,
     customTags: List<String>,
+    rememberedLocations: List<String>,
     isSignedIn: Boolean,
     userEmail: String?,
     onConnectGoogle: () -> Unit,
@@ -87,6 +88,9 @@ fun TimerScreen(
     onLogDistraction: (String) -> Unit,
     onUpdateReflectionQuality: (Int) -> Unit,
     onUpdateReflectionNotes: (String) -> Unit,
+    onUpdateReflectionLocation: (String) -> Unit,
+    onAddCustomLocation: (String) -> Unit,
+    onRemoveCustomLocation: (String) -> Unit,
     onStartBreak: (Long?) -> Unit,
     onSaveWithoutBreak: () -> Unit,
     onExtendBreak: () -> Unit,
@@ -182,8 +186,13 @@ fun TimerScreen(
                     Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
                         ReflectionPhaseCard(
                             timerState = timerState,
+                            rememberedLocations = rememberedLocations,
+                            lastSavedLocation = preferences.lastLocation,
                             onQualityChange = onUpdateReflectionQuality,
                             onNotesChange = onUpdateReflectionNotes,
+                            onLocationChange = onUpdateReflectionLocation,
+                            onAddCustomLocation = onAddCustomLocation,
+                            onRemoveCustomLocation = onRemoveCustomLocation,
                             onStartBreak = onStartBreak,
                             onSaveWithoutBreak = onSaveWithoutBreak,
                         )

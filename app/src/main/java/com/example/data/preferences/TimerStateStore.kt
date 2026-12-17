@@ -35,6 +35,7 @@ data class PersistedTimerState(
     val distractionCount: Int = 0,
     val reflectionQuality: Int = 4,
     val reflectionNotes: String = "",
+    val reflectionLocation: String = "",
     val continuousFlowStreakSeconds: Long = 0L,
     val suggestLongBreak: Boolean = false,
     val savedRemoteSessionId: String? = null,
@@ -73,6 +74,7 @@ class TimerStateStore(
         val DISTRACTION_COUNT = intPreferencesKey("distraction_count")
         val REFLECTION_QUALITY = intPreferencesKey("reflection_quality")
         val REFLECTION_NOTES = stringPreferencesKey("reflection_notes")
+        val REFLECTION_LOCATION = stringPreferencesKey("reflection_location")
         val CONTINUOUS_FLOW_STREAK = longPreferencesKey("continuous_flow_streak")
         val SUGGEST_LONG_BREAK = booleanPreferencesKey("suggest_long_break")
         val SAVED_REMOTE_ID = stringPreferencesKey("saved_remote_id")
@@ -145,6 +147,7 @@ class TimerStateStore(
             distractionCount = (prefs[Keys.DISTRACTION_COUNT] ?: 0).coerceAtLeast(0),
             reflectionQuality = (prefs[Keys.REFLECTION_QUALITY] ?: 4).coerceIn(1, 5),
             reflectionNotes = prefs[Keys.REFLECTION_NOTES] ?: "",
+            reflectionLocation = prefs[Keys.REFLECTION_LOCATION] ?: "",
             continuousFlowStreakSeconds = (prefs[Keys.CONTINUOUS_FLOW_STREAK] ?: 0L).coerceAtLeast(0L),
             suggestLongBreak = prefs[Keys.SUGGEST_LONG_BREAK] ?: false,
             savedRemoteSessionId = remoteId,
@@ -174,6 +177,7 @@ class TimerStateStore(
         prefs[Keys.DISTRACTION_COUNT] = state.distractionCount.coerceAtLeast(0)
         prefs[Keys.REFLECTION_QUALITY] = state.reflectionQuality.coerceIn(1, 5)
         prefs[Keys.REFLECTION_NOTES] = state.reflectionNotes
+        prefs[Keys.REFLECTION_LOCATION] = state.reflectionLocation
         prefs[Keys.CONTINUOUS_FLOW_STREAK] = state.continuousFlowStreakSeconds.coerceAtLeast(0L)
         prefs[Keys.SUGGEST_LONG_BREAK] = state.suggestLongBreak
         prefs[Keys.SAVED_REMOTE_ID] = state.savedRemoteSessionId ?: ""

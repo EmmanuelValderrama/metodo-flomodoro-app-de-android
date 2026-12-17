@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.FlowConstants
+import com.example.domain.FlowLocations
 import com.example.domain.FlowLoopAnimation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -27,6 +28,9 @@ data class FlowPreferences(
     val dismissedTags: Set<String> = emptySet(),
     val skipSignIn: Boolean = false,
     val timerAnimation: String = FlowLoopAnimation.AUTO_ID,
+    val lastLocation: String = "",
+    val savedLocations: List<String> = emptyList(),
+    val dismissedLocations: Set<String> = emptySet(),
 )
 
 interface FlowPreferencesStorage {
@@ -41,6 +45,9 @@ interface FlowPreferencesStorage {
     suspend fun removeCustomTag(tag: String)
     suspend fun setSkipSignIn(skip: Boolean)
     suspend fun setTimerAnimation(animationId: String)
+    suspend fun setLastLocation(location: String)
+    suspend fun addSavedLocation(location: String)
+    suspend fun removeSavedLocation(location: String)
 }
 
 class FlowPreferencesRepository internal constructor(
@@ -60,6 +67,9 @@ class FlowPreferencesRepository internal constructor(
         val DISMISSED_TAGS = stringSetPreferencesKey("dismissed_tags")
         val SKIP_SIGN_IN = booleanPreferencesKey("skip_sign_in")
         val TIMER_ANIMATION = stringPreferencesKey("timer_animation")
+        val LAST_LOCATION = stringPreferencesKey("last_location")
+        val SAVED_LOCATIONS = stringSetPreferencesKey("saved_locations")
+        val DISMISSED_LOCATIONS = stringSetPreferencesKey("dismissed_locations")
     }
 
     override val preferences: Flow<FlowPreferences> = dataStore.data.map { prefs ->
@@ -75,6 +85,9 @@ class FlowPreferencesRepository internal constructor(
             dismissedTags = prefs[Keys.DISMISSED_TAGS] ?: emptySet(),
             skipSignIn = prefs[Keys.SKIP_SIGN_IN] ?: false,
             timerAnimation = prefs[Keys.TIMER_ANIMATION] ?: FlowLoopAnimation.AUTO_ID,
+            lastLocation = prefs[Keys.LAST_LOCATION] ?: "",
+            savedLocations = (prefs[Keys.SAVED_LOCATIONS] ?: emptySet()).sortedBy { it.lowercase() },
+            dismissedLocations = prefs[Keys.DISMISSED_LOCATIONS] ?: emptySet(),
         )
     }
 
@@ -147,5 +160,53 @@ class FlowPreferencesRepository internal constructor(
     override suspend fun setTimerAnimation(animationId: String) {
         val normalized = FlowLoopAnimation.fromIdOrNull(animationId)?.id ?: FlowLoopAnimation.AUTO_ID
         dataStore.edit { it[Keys.TIMER_ANIMATION] = normalized }
+    }
+
+    override suspend fun setLastLocation(location: String) {
+        val clean = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_LOCATION] = clean
+            if (clean.isNotEmpty()) {
+                val defaultMatch = FlowLocations.DEFAULT_LOCATIONS.firstOrNull { it.equals(clean, ignoreCase = true) }
+                if (defaultMatch == null) {
+                    val current = prefs[Keys.SAVED_LOCATIONS] ?: emptySet()
+                    if (current.none { it.equals(clean, ignoreCase = true) }) {
+                        prefs[Keys.SAVED_LOCATIONS] = current + clean
+                    }
+                }
+                val dismissed = prefs[Keys.DISMISSED_LOCATIONS] ?: emptySet()
+                prefs[Keys.DISMISSED_LOCATIONS] = dismissed.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+            }
+        }
+    }
+
+    override suspend fun addSavedLocation(location: String) {
+        val clean = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
+        if (clean.isEmpty()) return
+        dataStore.edit { prefs ->
+            val defaultMatch = FlowLocations.DEFAULT_LOCATIONS.firstOrNull { it.equals(clean, ignoreCase = true) }
+            val current = prefs[Keys.SAVED_LOCATIONS] ?: emptySet()
+            val resolved = defaultMatch ?: current.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+            if (defaultMatch == null && current.none { it.equals(resolved, ignoreCase = true) }) {
+                prefs[Keys.SAVED_LOCATIONS] = current + resolved
+            }
+            val dismissed = prefs[Keys.DISMISSED_LOCATIONS] ?: emptySet()
+            prefs[Keys.DISMISSED_LOCATIONS] = dismissed.filterNot { it.equals(resolved, ignoreCase = true) }.toSet()
+            prefs[Keys.LAST_LOCATION] = resolved
+        }
+    }
+
+    override suspend fun removeSavedLocation(location: String) {
+        val clean = location.trim()
+        if (clean.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_LOCATIONS] ?: emptySet()
+            prefs[Keys.SAVED_LOCATIONS] = current.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+            val dismissed = prefs[Keys.DISMISSED_LOCATIONS] ?: emptySet()
+            prefs[Keys.DISMISSED_LOCATIONS] = dismissed + clean.lowercase()
+            if ((prefs[Keys.LAST_LOCATION] ?: "").equals(clean, ignoreCase = true)) {
+                prefs[Keys.LAST_LOCATION] = ""
+            }
+        }
     }
 }

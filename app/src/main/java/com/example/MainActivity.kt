@@ -225,6 +225,7 @@ fun FlowmodoroApp(
     val filteredSessions by viewModel.filteredSessions.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val rememberedCustomTags by viewModel.rememberedCustomTags.collectAsStateWithLifecycle()
+    val rememberedLocations by viewModel.rememberedLocations.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(FlowTab.TIMER) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -326,6 +327,7 @@ fun FlowmodoroApp(
                             statsSummary = statsSummary,
                             preferences = preferences,
                             customTags = rememberedCustomTags,
+                            rememberedLocations = rememberedLocations,
                             isSignedIn = currentUserId != null,
                             userEmail = userEmail,
                             onConnectGoogle = {
@@ -366,6 +368,9 @@ fun FlowmodoroApp(
                             onLogDistraction = viewModel::logDistraction,
                             onUpdateReflectionQuality = viewModel::updateReflectionQuality,
                             onUpdateReflectionNotes = viewModel::updateReflectionNotes,
+                            onUpdateReflectionLocation = viewModel::updateReflectionLocation,
+                            onAddCustomLocation = viewModel::addCustomLocation,
+                            onRemoveCustomLocation = viewModel::removeCustomLocation,
                             onStartBreak = viewModel::saveAndStartBreak,
                             onSaveWithoutBreak = viewModel::saveWithoutBreak,
                             onExtendBreak = viewModel::extendBreakTwoMinutes,
@@ -388,6 +393,8 @@ fun FlowmodoroApp(
                             searchQuery = historySearch,
                             breakRatioDivisor = preferences.breakRatioDivisor,
                             customTags = rememberedCustomTags,
+                            rememberedLocations = rememberedLocations,
+                            lastLocation = preferences.lastLocation,
                             isSignedIn = currentUserId != null,
                             onSelectFilter = viewModel::setHistoryFilter,
                             onSearchChange = viewModel::setHistorySearch,

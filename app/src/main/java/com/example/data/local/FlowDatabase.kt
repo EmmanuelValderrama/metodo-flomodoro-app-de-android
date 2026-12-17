@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FlowSessionEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class FlowDatabase : RoomDatabase() {
@@ -29,6 +29,12 @@ abstract class FlowDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE flow_sessions ADD COLUMN location TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): FlowDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -36,7 +42,7 @@ abstract class FlowDatabase : RoomDatabase() {
                     FlowDatabase::class.java,
                     "flowmodoro_local.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

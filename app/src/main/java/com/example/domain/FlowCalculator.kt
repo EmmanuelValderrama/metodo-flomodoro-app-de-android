@@ -194,6 +194,21 @@ object FlowCalculator {
             .sortedByDescending { it.totalMinutes }
             .take(5)
 
+        val locationInsights = FlowInsightsCalculator.buildLocationInsights(filtered)
+        val bestLocationLabel = locationInsights.firstOrNull()?.let {
+            "${it.location} (${it.productivityScore} pts · ★ ${"%.1f".format(it.avgQuality)})"
+        }
+        val hourlyRhythm = FlowInsightsCalculator.buildHourlyRhythm(filtered)
+        val sessionTrend = FlowInsightsCalculator.buildSessionTrend(filtered)
+        val locationShares = FlowInsightsCalculator.buildShareSlices(
+            sessions = filtered.filter { it.location.isNotBlank() },
+            keySelector = { it.location },
+        )
+        val tagShares = FlowInsightsCalculator.buildShareSlices(
+            sessions = filtered,
+            keySelector = { it.subTag },
+        )
+
         return FlowStatsSummary(
             totalFocusSeconds = totalFocus,
             totalBreakSeconds = totalBreak,
@@ -235,6 +250,12 @@ object FlowCalculator {
             dailySeries = weeklySeries,
             timeOfDayInsights = timeSlots,
             topTags = topTags,
+            locationInsights = locationInsights,
+            bestLocationLabel = bestLocationLabel,
+            hourlyRhythm = hourlyRhythm,
+            sessionTrend = sessionTrend,
+            locationShareSlices = locationShares,
+            tagShareSlices = tagShares,
         )
     }
 

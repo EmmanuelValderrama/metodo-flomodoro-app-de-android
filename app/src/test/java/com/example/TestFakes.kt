@@ -10,6 +10,7 @@ import com.example.data.preferences.TimerStateStorage
 import com.example.data.remote.RemoteFlowSessionSync
 import com.example.data.remote.RemoteSessionsSnapshot
 import com.example.data.repository.SessionRepository
+import com.example.domain.FlowLocations
 import com.example.domain.FlowSession
 import com.example.service.TimerPlatformBridge
 import com.example.ui.TimerPhase
@@ -117,6 +118,41 @@ internal class FakeFlowPreferencesStorage(
 
     override suspend fun setTimerAnimation(animationId: String) {
         flow.update { it.copy(timerAnimation = animationId) }
+    }
+
+    override suspend fun setLastLocation(location: String) {
+        val clean = location.trim().take(FlowLocations.MAX_LOCATION_LENGTH)
+        flow.update { prefs ->
+            val updatedSaved = if (clean.isNotEmpty() &&
+                FlowLocations.DEFAULT_LOCATIONS.none { it.equals(clean, ignoreCase = true) } &&
+                prefs.savedLocations.none { it.equals(clean, ignoreCase = true) }
+            ) {
+                prefs.savedLocations + clean
+            } else {
+                prefs.savedLocations
+            }
+            prefs.copy(
+                lastLocation = clean,
+                savedLocations = updatedSaved,
+                dismissedLocations = prefs.dismissedLocations - clean.lowercase(),
+            )
+        }
+    }
+
+    override suspend fun addSavedLocation(location: String) {
+        setLastLocation(location)
+    }
+
+    override suspend fun removeSavedLocation(location: String) {
+        val clean = location.trim()
+        if (clean.isEmpty()) return
+        flow.update { prefs ->
+            prefs.copy(
+                savedLocations = prefs.savedLocations.filterNot { it.equals(clean, ignoreCase = true) },
+                dismissedLocations = prefs.dismissedLocations + clean.lowercase(),
+                lastLocation = if (prefs.lastLocation.equals(clean, ignoreCase = true)) "" else prefs.lastLocation,
+            )
+        }
     }
 }
 

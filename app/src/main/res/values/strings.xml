@@ -36,7 +36,7 @@
     <!-- Historial -->
     <string name="history_title">Historial</string>
     <string name="history_add_manual">Registrar sesión manual</string>
-    <string name="history_search_placeholder">Buscar tarea o etiqueta…</string>
+    <string name="history_search_placeholder">Buscar tarea, etiqueta o lugar…</string>
     <string name="history_empty">No hay sesiones que coincidan con el filtro.</string>
 
     <!-- Guía -->

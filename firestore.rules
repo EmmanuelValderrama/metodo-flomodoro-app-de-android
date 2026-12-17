@@ -60,6 +60,7 @@ service cloud.firestore {
              data.distractionCount <= 500 &&
              data.notes is string &&
              data.notes.size() <= 500 &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 40)) &&
              data.manualEntry is bool &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
@@ -81,7 +82,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'taskTitle', 'category', 'subTag',
+                         'userId', 'taskTitle', 'category', 'subTag', 'location',
                          'startedAtMillis', 'endedAtMillis', 'focusSeconds',
                          'earnedBreakSeconds', 'actualBreakSeconds', 'breakRatioDivisor',
                          'focusQuality', 'distractionCount', 'notes', 'manualEntry',
@@ -96,7 +97,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly(['actualBreakSeconds', 'updatedAt']) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'focusQuality', 'taskTitle', 'updatedAt'])
+                         incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'focusQuality', 'taskTitle', 'location', 'updatedAt'])
                        );
 
       allow delete: if isOwner(userId) && isValidId(sessionId);

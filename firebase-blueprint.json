@@ -22,6 +22,10 @@
           "type": "string",
           "description": "Topic or activity sub-tag."
         },
+        "location": {
+          "type": "string",
+          "description": "Study or work environment/location where the focus session took place."
+        },
         "startedAtMillis": {
           "type": "integer",
           "description": "Epoch milliseconds when focus began."

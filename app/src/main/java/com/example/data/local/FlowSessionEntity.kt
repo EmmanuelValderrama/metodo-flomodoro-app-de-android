@@ -23,6 +23,7 @@ data class FlowSessionEntity(
     val taskTitle: String,
     val category: String,
     val subTag: String,
+    val location: String = "",
     val startedAtMillis: Long,
     val endedAtMillis: Long,
     val focusSeconds: Long,

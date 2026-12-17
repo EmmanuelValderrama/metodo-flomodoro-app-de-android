@@ -97,12 +97,18 @@ enum class FlowLoopAnimation(
     }
 }
 
+object FlowLocations {
+    val DEFAULT_LOCATIONS = listOf("Casa", "Biblioteca", "Cafetería", "Oficina", "Universidad")
+    const val MAX_LOCATION_LENGTH = 40
+}
+
 data class FlowSession(
     val id: Long = 0L,
     val remoteId: String = "",
     val taskTitle: String,
     val category: FlowCategory,
     val subTag: String,
+    val location: String = "",
     val startedAtMillis: Long,
     val endedAtMillis: Long,
     val focusSeconds: Long,
@@ -164,6 +170,41 @@ data class HeatmapDayPoint(
     val dayStartMillis: Long,
     val focusMinutes: Int,
     val goalMet: Boolean,
+)
+
+data class LocationInsight(
+    val location: String,
+    val sessionCount: Int,
+    val totalMinutes: Int,
+    val avgFocusMinutes: Int,
+    val avgQuality: Float,
+    val distractionsPerHour: Float,
+    val flow20PlusPercent: Int,
+    val productivityScore: Int,
+)
+
+data class HourlyRhythmPoint(
+    val label: String,
+    val rangeLabel: String,
+    val totalMinutes: Int,
+    val avgQuality: Float,
+    val sessionCount: Int,
+)
+
+data class SessionTrendPoint(
+    val indexLabel: String,
+    val taskTitle: String,
+    val location: String,
+    val focusMinutes: Int,
+    val focusQuality: Int,
+    val stage: FlowStage,
+)
+
+data class ShareSliceInsight(
+    val label: String,
+    val totalMinutes: Int,
+    val percent: Int,
+    val sessionCount: Int,
 )
 
 enum class FlowStage(
@@ -238,6 +279,12 @@ data class FlowStatsSummary(
     val dailySeries: List<DailySeriesPoint> = emptyList(),
     val timeOfDayInsights: List<TimeSlotInsight> = emptyList(),
     val topTags: List<TagBreakdown> = emptyList(),
+    val locationInsights: List<LocationInsight> = emptyList(),
+    val bestLocationLabel: String? = null,
+    val hourlyRhythm: List<HourlyRhythmPoint> = emptyList(),
+    val sessionTrend: List<SessionTrendPoint> = emptyList(),
+    val locationShareSlices: List<ShareSliceInsight> = emptyList(),
+    val tagShareSlices: List<ShareSliceInsight> = emptyList(),
 )
 
 fun FlowSessionEntity.toDomain(): FlowSession = FlowSession(
@@ -246,6 +293,7 @@ fun FlowSessionEntity.toDomain(): FlowSession = FlowSession(
     taskTitle = taskTitle,
     category = FlowCategory.fromRaw(category),
     subTag = subTag,
+    location = location,
     startedAtMillis = startedAtMillis,
     endedAtMillis = endedAtMillis,
     focusSeconds = focusSeconds,
@@ -269,6 +317,7 @@ fun FlowSession.toEntity(
     taskTitle = taskTitle,
     category = category.raw,
     subTag = subTag,
+    location = location,
     startedAtMillis = startedAtMillis,
     endedAtMillis = endedAtMillis,
     focusSeconds = focusSeconds,
